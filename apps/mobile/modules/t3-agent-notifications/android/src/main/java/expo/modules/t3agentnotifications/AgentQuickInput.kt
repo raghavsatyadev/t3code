@@ -174,7 +174,14 @@ object AgentQuickInput {
     if (phase == "waiting_for_input") {
       val rawPayload = data[KEY_INPUT_PAYLOAD] ?: return false
       val payload = parsePayload(rawPayload) ?: return false
-      builder.setStyle(NotificationCompat.BigTextStyle().bigText(body))
+      val questionBody = if (payload.questions.size == 1) {
+        payload.questions.first().question
+      } else {
+        payload.questions.mapIndexed { idx, q -> "${idx + 1}. ${q.question}" }.joinToString("\n")
+      }
+      val displayBody = questionBody.ifBlank { body }
+      builder.setContentText(displayBody)
+      builder.setStyle(NotificationCompat.BigTextStyle().bigText(displayBody))
       if (isDirectInlineCandidate(payload)) {
         val question = payload.questions.first()
         question.options.forEachIndexed { index, option ->

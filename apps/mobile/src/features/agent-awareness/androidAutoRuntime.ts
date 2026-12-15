@@ -17,7 +17,9 @@ export function installAndroidAutoRuntime(navigate: (href: string) => void): () 
   return installAndroidNotificationRuntime(navigate, {
     onThreadsUpdated: (summaries) => {
       syncAndroidAutoThreads(
-        summaries.map((summary) => {
+        summaries
+          .filter((summary) => summary.phase !== "completed")
+          .map((summary) => {
           const parsed = parseThreadPath(summary.path);
           const pending =
             parsed &&

@@ -60,8 +60,9 @@ internal class ThreadsListScreen(carContext: CarContext) : Screen(carContext) {
 
   override fun onGetTemplate(): Template {
     val threads = CarThreadStore.loadThreads(carContext)
+      .filter { it.phase != "completed" && !it.status.equals("Done", ignoreCase = true) }
     val listBuilder = ItemList.Builder()
-      .setNoItemsMessage("No recent T3 Code threads")
+      .setNoItemsMessage("No active T3 Code threads")
     threads.take(6).forEach { thread ->
       val subtitle = listOf(thread.status, thread.project)
         .filter { it.isNotBlank() }

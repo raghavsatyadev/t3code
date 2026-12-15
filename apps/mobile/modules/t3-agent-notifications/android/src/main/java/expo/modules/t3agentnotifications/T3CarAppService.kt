@@ -16,10 +16,12 @@ import androidx.car.app.model.MessageTemplate
 import androidx.car.app.model.Pane
 import androidx.car.app.model.PaneTemplate
 import androidx.car.app.model.Row
+import androidx.car.app.model.SectionedItemList
 import androidx.car.app.model.Template
 import androidx.car.app.validation.HostValidator
 import androidx.lifecycle.DefaultLifecycleObserver
 import androidx.lifecycle.LifecycleOwner
+import org.json.JSONArray
 import org.json.JSONObject
 
 class T3CarAppService : CarAppService() {
@@ -97,6 +99,7 @@ internal class ThreadDetailScreen(
   private val initialThread: CarThreadSummary
 ) : Screen(carContext) {
   private var statusOverride: String? = null
+  private val selectedMultiValues = linkedSetOf<String>()
   private var unsubscribe: (() -> Unit)? = null
 
   init {
@@ -220,29 +223,75 @@ internal class ThreadDetailScreen(
     question: QuickInputQuestion
   ): Template {
     val listBuilder = ItemList.Builder()
-    // Question prompt row at top, followed by big full-width tappable option rows
-    // (recommended option sorted first by AgentQuickInput.parsePayload).
-    listBuilder.addItem(
-      Row.Builder()
-        .setTitle(question.question)
-        .apply {
-          if (question.header.isNotBlank()) addText(question.header)
-        }
-        .build()
-    )
     question.options.take(5).forEach { option ->
+      val isSelected = option.value in selectedMultiValues
+      val prefix = when {
+        question.multiSelect && isSelected -> "☑  "
+        question.multiSelect -> "☐  "
+        else -> "○  "
+      }
       val rowBuilder = Row.Builder()
-        .setTitle(option.label)
-        .setOnClickListener { submitOption(thread, payload.requestId, question.id, option) }
+        .setTitle("$prefix${option.label}")
+        .setOnClickListener {
+          if (question.multiSelect) {
+            if (isSelected) {
+              selectedMultiValues.remove(option.value)
+            } else {
+              selectedMultiValues.add(option.value)
+            }
+            invalidate()
+          } else {
+            submitOption(thread, payload.requestId, question.id, option)
+          }
+        }
       if (option.description.isNotBlank() && !option.description.equals(option.label, ignoreCase = true)) {
         rowBuilder.addText(option.description)
       }
       listBuilder.addItem(rowBuilder.build())
     }
-    return ListTemplate.Builder()
-      .setHeader(header)
-      .setSingleList(listBuilder.build())
+    val screenHeader = Header.Builder()
+      .setTitle(question.header.ifBlank { thread.title })
+      .setStartHeaderAction(Action.BACK)
+      .apply {
+        if (question.multiSelect && selectedMultiValues.isNotEmpty()) {
+          addEndHeaderAction(
+            Action.Builder()
+              .setTitle("Submit (${selectedMultiValues.size})")
+              .setFlags(Action.FLAG_PRIMARY)
+              .setBackgroundColor(CarColor.BLUE)
+              .setOnClickListener {
+                submitMultiOptions(thread, payload.requestId, question.id)
+              }
+              .build()
+          )
+        }
+      }
       .build()
+    val section = SectionedItemList.create(listBuilder.build(), question.question)
+    return ListTemplate.Builder()
+      .setHeader(screenHeader)
+      .addSectionedList(section)
+      .build()
+  }
+
+  private fun submitMultiOptions(
+    thread: CarThreadSummary,
+    requestId: String,
+    questionId: String
+  ) {
+    if (selectedMultiValues.isEmpty()) return
+    val values = JSONArray()
+    selectedMultiValues.forEach { values.put(it) }
+    val payloadJson = JSONObject()
+      .put("requestId", requestId)
+      .put("answers", JSONObject().put(questionId, values))
+      .toString()
+    CarThreadStore.enqueueAction(carContext, "user_input", thread.path, payloadJson)
+    val count = selectedMultiValues.size
+    selectedMultiValues.clear()
+    statusOverride = "Sent $count selection${if (count == 1) "" else "s"}"
+    CarToast.makeText(carContext, statusOverride!!, CarToast.LENGTH_SHORT).show()
+    invalidate()
   }
 
   private fun submitOption(

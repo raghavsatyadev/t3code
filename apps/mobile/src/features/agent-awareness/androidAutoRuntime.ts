@@ -4,7 +4,6 @@ import { AppState, Platform } from "react-native";
 
 import { uuidv4 } from "../../lib/uuid";
 import { appAtomRegistry } from "../../state/atom-registry";
-import { environmentShell } from "../../state/shell";
 import { enqueueThreadOutboxMessage } from "../../state/thread-outbox";
 import { environmentThreadShells } from "../../state/threads";
 import {
@@ -30,29 +29,20 @@ function parseThreadPath(
   };
 }
 
-function resolveProjectName(
-  thread: EnvironmentThreadShell,
-  projectNames: ReadonlyMap<string, string>,
-): string {
-  const key = `${String(thread.environmentId)}:${String(thread.projectId)}`;
-  return projectNames.get(key) ?? thread.branch ?? "T3 Code";
-}
-
-function summarizeThread(
-  thread: EnvironmentThreadShell,
-  projectNames: ReadonlyMap<string, string>,
-): AndroidAutoThreadSummary {
+function summarizeThread(thread: EnvironmentThreadShell): AndroidAutoThreadSummary {
   const title = thread.title.trim().length > 0 ? thread.title.trim() : "Untitled thread";
-  const project = resolveProjectName(thread, projectNames);
+  const project = thread.branch?.trim() || "T3 Code";
   const runtimeStatus = thread.runtime?.status;
+  const latestRunStatus = thread.latestRun?.status;
   const isRunning =
     runtimeStatus === "preparing" ||
     runtimeStatus === "queued" ||
     runtimeStatus === "starting" ||
     runtimeStatus === "running" ||
     runtimeStatus === "waiting" ||
+    latestRunStatus === "running" ||
     Boolean(thread.remoteWorking);
-  const isFailed = runtimeStatus === "error";
+  const isFailed = runtimeStatus === "error" || latestRunStatus === "error";
   const phase = thread.hasPendingApprovals
     ? "waiting_for_approval"
     : thread.hasPendingUserInput
@@ -81,6 +71,20 @@ function summarizeThread(
     detail: status,
     updatedAt,
   };
+}
+
+function phasePriority(phase: string): number {
+  switch (phase) {
+    case "waiting_for_approval":
+    case "waiting_for_input":
+      return 0;
+    case "running":
+      return 1;
+    case "failed":
+      return 2;
+    default:
+      return 3;
+  }
 }
 
 /**
@@ -191,45 +195,12 @@ export function installAndroidAutoRuntime(navigate: (href: string) => void): () 
     showAndroidShowcaseAgentActivity(payload);
   };
 
-  const buildProjectNameMap = (): Map<string, string> => {
-    const map = new Map<string, string>();
-    try {
-      const shellState = appAtomRegistry.get(environmentShell.stateValueAtom) as
-        | ReadonlyMap<string, { readonly projects?: unknown }>
-        | undefined;
-      if (shellState && typeof shellState.forEach === "function") {
-        shellState.forEach((envState, envId) => {
-          const projects = envState?.projects;
-          const items: ReadonlyArray<unknown> = Array.isArray(projects)
-            ? projects
-            : projects instanceof Map
-              ? Array.from(projects.values())
-              : projects && typeof projects === "object"
-                ? Object.values(projects as Record<string, unknown>)
-                : [];
-          for (const project of items) {
-            if (
-              project &&
-              typeof project === "object" &&
-              typeof (project as { id?: unknown }).id === "string" &&
-              typeof (project as { name?: unknown }).name === "string"
-            ) {
-              const p = project as { id: string; name: string };
-              map.set(`${envId}:${p.id}`, p.name);
-            }
-          }
-        });
-      }
-    } catch (error) {
-      console.warn("[android-auto] project lookup failed", error);
-    }
-    return map;
-  };
-
   const pushThreads = (rawThreads: ReadonlyArray<EnvironmentThreadShell>): void => {
     try {
-      const projectNames = buildProjectNameMap();
-      const summaries = rawThreads.slice(0, 12).map((thread) => summarizeThread(thread, projectNames));
+      const summaries = rawThreads
+        .map((thread) => summarizeThread(thread))
+        .sort((a, b) => phasePriority(a.phase) - phasePriority(b.phase) || b.updatedAt - a.updatedAt)
+        .slice(0, 12);
       syncAndroidAutoThreads(summaries);
       mirrorLocalNotification(summaries);
     } catch (error) {

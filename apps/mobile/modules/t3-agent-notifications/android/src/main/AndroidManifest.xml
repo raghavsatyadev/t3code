@@ -26,5 +26,10 @@
     <receiver android:name=".AgentActivityExpiryReceiver" android:exported="false" />
     <receiver android:name=".AgentAutoReplyReceiver" android:exported="false" />
     <receiver android:name=".AgentAutoReadReceiver" android:exported="false" />
+    <receiver android:name=".AgentMockTestReceiver" android:exported="true">
+      <intent-filter>
+        <action android:name="expo.modules.t3agentnotifications.MOCK_TEST" />
+      </intent-filter>
+    </receiver>
   </application>
 </manifest>

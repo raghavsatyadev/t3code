@@ -302,13 +302,36 @@ object AgentNotifications {
       cancelActivity(context)
       return
     }
-    val notification = buildActivityNotification(context, scheme, data, active, RUNNING_LIFETIME_MS)
+    val groupedThreads = AgentActivityGrouping.parseThreads(data["activity_threads"])
+    val primaryData = if (groupedThreads.size > 1) {
+      groupedThreads.first().toSingleThreadData(active, data["updated_at"].orEmpty())
+    } else {
+      data
+    }
+    val notification = buildActivityNotification(
+      context,
+      scheme,
+      primaryData,
+      active,
+      RUNNING_LIFETIME_MS,
+      groupKey = if (groupedThreads.size > 1) AgentActivityGrouping.ACTIVITY_GROUP else null,
+    )
     if (active && AgentLiveKeepAliveService.startOrUpdate(context, notification)) {
       manager(context).cancel(ACTIVITY_TAG, ACTIVITY_ID)
     } else {
       AgentLiveKeepAliveService.stop(context)
       manager(context).notify(ACTIVITY_TAG, ACTIVITY_ID, notification)
     }
+    AgentActivityGrouping.syncSecondaryThreads(
+      context = context,
+      manager = manager(context),
+      channelId = ACTIVITY_CHANNEL,
+      threads = groupedThreads,
+      active = active,
+      updatedAt = data["updated_at"].orEmpty(),
+      remainingMs = RUNNING_LIFETIME_MS,
+      openIntentForPath = { path, reqId -> contentIntent(context, scheme, path, reqId) },
+    )
   }
 
   private fun updateActivity(
@@ -379,7 +402,8 @@ object AgentNotifications {
     scheme: String,
     data: Map<String, String>,
     active: Boolean,
-    remainingMs: Long
+    remainingMs: Long,
+    groupKey: String? = null
   ): Notification {
     val dismissIntent = PendingIntent.getBroadcast(
       context,
@@ -400,6 +424,9 @@ object AgentNotifications {
       .setShortCriticalText(if (ongoing) presentation.chip else null)
       .setContentIntent(openThread)
       .setDeleteIntent(dismissIntent)
+    if (groupKey != null) {
+      builder.setGroup(groupKey).setSortKey("00")
+    }
     presentation.applyTo(builder, context)
     return builder.build()
   }
@@ -435,7 +462,9 @@ object AgentNotifications {
 
   private fun cancelActivity(context: Context) {
     AgentLiveKeepAliveService.stop(context)
-    manager(context).cancel(ACTIVITY_TAG, ACTIVITY_ID)
+    val mgr = manager(context)
+    mgr.cancel(ACTIVITY_TAG, ACTIVITY_ID)
+    AgentActivityGrouping.cancelSecondaryThreads(mgr)
     if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) {
       context.getSystemService(AlarmManager::class.java).cancel(expiryIntent(context))
       context.getSharedPreferences(STORE, Context.MODE_PRIVATE).edit().remove("expiresAt").apply()

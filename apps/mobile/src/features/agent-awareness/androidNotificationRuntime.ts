@@ -399,6 +399,36 @@ export function installAndroidNotificationRuntime(
     visibleRows.forEach((row, index) => {
       payload[`activity_line_${index}`] = `${row.status}\t${row.title}\t${row.project}`;
     });
+    if (visibleRows.length > 1) {
+      payload.activity_threads = JSON.stringify(
+        visibleRows.map((row, index) => {
+          const steps =
+            index === 0
+              ? heroSteps
+              : (() => {
+                  const parsed = parseThreadPath(row.path);
+                  return parsed
+                    ? refreshHeroSteps(
+                        row,
+                        appAtomRegistry.get(
+                          environmentThreads.stateAtom(parsed.environmentId, parsed.threadId),
+                        ),
+                      )
+                    : null;
+                })();
+          return {
+            path: row.path,
+            title: row.title,
+            project: row.project,
+            status: row.status,
+            phase: row.phase,
+            detail: steps?.detail ?? row.detail,
+            progressDone: steps?.done ?? null,
+            progressTotal: steps?.total ?? null,
+          };
+        }),
+      );
+    }
     if (newInteractiveRequest && pendingRequest) {
       lastAlertedRequestId = pendingRequest.requestId;
       payload.alert_id = `local:${hero.path}:${pendingRequest.kind}:${pendingRequest.requestId}`;

@@ -1,0 +1,156 @@
+package expo.modules.t3agentnotifications
+
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.content.Context
+import android.os.Build
+import androidx.core.app.NotificationCompat
+import org.json.JSONArray
+
+internal data class GroupedActivityThread(
+  val path: String,
+  val title: String,
+  val project: String,
+  val status: String,
+  val phase: String,
+  val detail: String,
+  val progressDone: Int?,
+  val progressTotal: Int?
+) {
+  fun toSingleThreadData(active: Boolean, updatedAt: String): Map<String, String> = buildMap {
+    put("active", active.toString())
+    put("activity_phase", phase)
+    put("activity_active_count", if (active) "1" else "0")
+    put("activity_path", path)
+    put("activity_line_0", "$status\t$title\t$project")
+    if (detail.isNotBlank() && detail != status) put("activity_detail", detail)
+    if (progressDone != null && progressTotal != null && progressTotal > 0) {
+      put("activity_progress_done", progressDone.toString())
+      put("activity_progress_total", progressTotal.toString())
+    }
+    put("updated_at", updatedAt)
+  }
+}
+
+/**
+ * WhatsApp-style Android notification grouping for multiple active threads:
+ * posts each additional thread as its own clean single-thread card (with its own
+ * title, project subText, and 3-state ProgressStyle bar) under a shared group
+ * key plus a collapsible group summary.
+ */
+internal object AgentActivityGrouping {
+  const val ACTIVITY_GROUP = "t3-agent-activity-group"
+  const val THREAD_TAG_PREFIX = "t3-agent-activity-thread:"
+  const val SUMMARY_TAG = "t3-agent-activity-summary"
+
+  fun parseThreads(raw: String?): List<GroupedActivityThread> {
+    if (raw.isNullOrBlank()) return emptyList()
+    return try {
+      val array = JSONArray(raw)
+      buildList(array.length()) {
+        for (i in 0 until array.length()) {
+          val obj = array.optJSONObject(i) ?: continue
+          val path = obj.optString("path").takeIf { it.startsWith("/threads/") } ?: continue
+          val title = obj.optString("title").trim().take(120)
+          if (title.isEmpty()) continue
+          val project = obj.optString("project").trim().take(120)
+          val status = obj.optString("status").trim().take(40).ifEmpty { "Working" }
+          val phase = obj.optString("phase").trim().ifEmpty { "running" }
+          val detail = obj.optString("detail").trim().take(160)
+          val done = if (obj.has("progressDone") && !obj.isNull("progressDone")) {
+            obj.optInt("progressDone", -1).takeIf { it >= 0 }
+          } else {
+            null
+          }
+          val total = if (obj.has("progressTotal") && !obj.isNull("progressTotal")) {
+            obj.optInt("progressTotal", -1).takeIf { it > 0 }
+          } else {
+            null
+          }
+          add(
+            GroupedActivityThread(
+              path = path,
+              title = title,
+              project = project,
+              status = status,
+              phase = phase,
+              detail = detail,
+              progressDone = done,
+              progressTotal = total
+            )
+          )
+        }
+      }
+    } catch (_: Exception) {
+      emptyList()
+    }
+  }
+
+  fun syncSecondaryThreads(
+    context: Context,
+    manager: NotificationManager,
+    channelId: String,
+    threads: List<GroupedActivityThread>,
+    active: Boolean,
+    updatedAt: String,
+    remainingMs: Long,
+    openIntentForPath: (String, Int) -> PendingIntent?
+  ) {
+    if (threads.size <= 1) {
+      cancelSecondaryThreads(manager)
+      return
+    }
+    val secondary = threads.drop(1)
+    val keepTags = secondary.map { "$THREAD_TAG_PREFIX${it.path}" }.toSet()
+    manager.activeNotifications
+      .filter { it.tag?.startsWith(THREAD_TAG_PREFIX) == true && it.tag !in keepTags }
+      .forEach { manager.cancel(it.tag, it.id) }
+
+    val ongoing = active || Build.VERSION.SDK_INT >= 36
+    secondary.forEachIndexed { idx, thread ->
+      val singleData = thread.toSingleThreadData(active = active, updatedAt = updatedAt)
+      val presentation = ActivityPresentation(singleData, active)
+      val tag = "$THREAD_TAG_PREFIX${thread.path}"
+      val builder = NotificationCompat.Builder(context, channelId)
+        .setSmallIcon(R.drawable.agent_activity_mark)
+        .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
+        .setOngoing(ongoing)
+        .setAutoCancel(false)
+        .setOnlyAlertOnce(true)
+        .setSilent(true)
+        .setTimeoutAfter(remainingMs)
+        .setColorized(false)
+        .setGroup(ACTIVITY_GROUP)
+        .setSortKey("%02d".format(idx + 1))
+        .setContentIntent(openIntentForPath(thread.path, tag.hashCode()))
+      presentation.applyTo(builder, context)
+      manager.notify(tag, 0, builder.build())
+    }
+
+    val inbox = NotificationCompat.InboxStyle()
+    threads.forEach { thread ->
+      inbox.addLine("${thread.status} · ${thread.title}")
+    }
+    val summary = NotificationCompat.Builder(context, channelId)
+      .setSmallIcon(R.drawable.agent_activity_mark)
+      .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
+      .setContentTitle("${threads.size} active threads")
+      .setContentText(threads.joinToString(", ") { it.title }.take(140))
+      .setStyle(inbox)
+      .setOngoing(ongoing)
+      .setAutoCancel(false)
+      .setSilent(true)
+      .setGroup(ACTIVITY_GROUP)
+      .setGroupSummary(true)
+      .setTimeoutAfter(remainingMs)
+      .setContentIntent(openIntentForPath(threads.first().path, SUMMARY_TAG.hashCode()))
+      .build()
+    manager.notify(SUMMARY_TAG, 0, summary)
+  }
+
+  fun cancelSecondaryThreads(manager: NotificationManager) {
+    manager.activeNotifications
+      .filter { it.tag == SUMMARY_TAG || it.tag?.startsWith(THREAD_TAG_PREFIX) == true }
+      .forEach { manager.cancel(it.tag, it.id) }
+  }
+}

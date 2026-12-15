@@ -392,7 +392,7 @@ object AgentNotifications {
     // Retained results still need Android's ongoing flag to remain promoted.
     val ongoing = active || Build.VERSION.SDK_INT >= 36
     val builder = base(context, ACTIVITY_CHANNEL)
-      .setOngoing(ongoing).setOnlyAlertOnce(true).setSilent(true)
+      .setOngoing(ongoing).setAutoCancel(false).setOnlyAlertOnce(true).setSilent(true)
       .setTimeoutAfter(remainingMs)
       // Live Updates must remain uncolorized to qualify for promotion.
       .setColorized(false)

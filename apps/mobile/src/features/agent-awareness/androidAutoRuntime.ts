@@ -1,9 +1,11 @@
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
 import { CommandId, EnvironmentId, MessageId, ThreadId } from "@t3tools/contracts";
+import * as Option from "effect/Option";
 import { AppState, Platform } from "react-native";
 
 import { uuidv4 } from "../../lib/uuid";
 import { appAtomRegistry } from "../../state/atom-registry";
+import { environmentProjects } from "../../state/projects";
 import { enqueueThreadOutboxMessage } from "../../state/thread-outbox";
 import { environmentThreadShells, environmentThreads } from "../../state/threads";
 import {
@@ -29,9 +31,26 @@ function parseThreadPath(
   };
 }
 
+function resolveProjectName(thread: EnvironmentThreadShell): string {
+  try {
+    const project = appAtomRegistry.get(
+      environmentProjects.projectAtom({
+        environmentId: thread.environmentId,
+        projectId: thread.projectId,
+      }),
+    );
+    if (project && typeof project.name === "string" && project.name.trim().length > 0) {
+      return project.name.trim();
+    }
+  } catch {
+    // Fall back to branch or default label.
+  }
+  return thread.branch?.trim() || "T3 Code";
+}
+
 function summarizeThread(thread: EnvironmentThreadShell): AndroidAutoThreadSummary {
   const title = thread.title.trim().length > 0 ? thread.title.trim() : "Untitled thread";
-  const project = thread.branch?.trim() || "T3 Code";
+  const project = resolveProjectName(thread);
   const runtimeStatus = thread.runtime?.status;
   const latestRunStatus = thread.latestRun?.status;
   const isRunning =
@@ -97,16 +116,13 @@ function extractTodoStepProgress(
   latestUserMessageAt: string | null,
 ): StepProgressSnapshot | null {
   if (!detailState || typeof detailState !== "object") return null;
+  const rawData = (detailState as { readonly data?: Option.Option<unknown> }).data;
   const projection = (
-    detailState as {
-      readonly thread?: {
-        readonly projection?: {
-          readonly plans?: ReadonlyArray<PlanLike>;
-          readonly runs?: ReadonlyArray<{ readonly id?: string; readonly ordinal?: number }>;
-        };
-      };
-    }
-  ).thread?.projection;
+    rawData && Option.isOption(rawData) ? Option.getOrNull(rawData) : null
+  ) as {
+    readonly plans?: ReadonlyArray<PlanLike>;
+    readonly runs?: ReadonlyArray<{ readonly id?: string; readonly ordinal?: number }>;
+  } | null;
   const plans = projection?.plans;
   if (!Array.isArray(plans) || plans.length === 0) return null;
 

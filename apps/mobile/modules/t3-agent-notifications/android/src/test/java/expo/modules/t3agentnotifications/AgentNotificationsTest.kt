@@ -402,11 +402,7 @@ class AgentNotificationsTest : AgentNotificationsFixture() {
     assertEquals("Project", working.extras.getString(Notification.EXTRA_SUB_TEXT))
     assertEquals("Working", working.extras.getString(NotificationCompat.EXTRA_SHORT_CRITICAL_TEXT))
     assertFalse(working.extras.getBoolean(Notification.EXTRA_SHOW_CHRONOMETER))
-    val expectedTemplate = if (Build.VERSION.SDK_INT >= 36) {
-      "android.app.Notification\$ProgressStyle"
-    } else {
-      "android.app.Notification\$BigTextStyle"
-    }
+    val expectedTemplate = "android.app.Notification\$BigTextStyle"
     assertEquals(expectedTemplate, working.extras.getString(Notification.EXTRA_TEMPLATE))
     for (phase in listOf(
       "waiting_for_approval",

@@ -279,7 +279,14 @@ object AgentNotifications {
   fun showcase(context: Context, scheme: String, data: Map<String, String>) {
     channels(context)
     data["alert_id"]?.let { postAlert(context, scheme, data, it) }
-    showActivity(context, scheme, data, data["active"] == "true", RUNNING_LIFETIME_MS)
+    val active = data["active"] == "true"
+    val notification = buildActivityNotification(context, scheme, data, active, RUNNING_LIFETIME_MS)
+    if (active && AgentLiveKeepAliveService.startOrUpdate(context, notification)) {
+      manager(context).cancel(ACTIVITY_TAG, ACTIVITY_ID)
+    } else {
+      AgentLiveKeepAliveService.stop(context)
+      manager(context).notify(ACTIVITY_TAG, ACTIVITY_ID, notification)
+    }
   }
 
   private fun updateActivity(
@@ -345,13 +352,13 @@ object AgentNotifications {
     }
   }
 
-  private fun showActivity(
+  private fun buildActivityNotification(
     context: Context,
     scheme: String,
     data: Map<String, String>,
     active: Boolean,
     remainingMs: Long
-  ) {
+  ): Notification {
     val dismissIntent = PendingIntent.getBroadcast(
       context,
       ACTIVITY_ID,
@@ -375,7 +382,18 @@ object AgentNotifications {
     val action = presentation.action
     if (action != null && openThread != null) builder.addAction(0, action, openThread)
     if (ongoing) builder.addAction(0, "Dismiss", dismissIntent)
-    manager(context).notify(ACTIVITY_TAG, ACTIVITY_ID, builder.build())
+    return builder.build()
+  }
+
+  private fun showActivity(
+    context: Context,
+    scheme: String,
+    data: Map<String, String>,
+    active: Boolean,
+    remainingMs: Long
+  ) {
+    val notification = buildActivityNotification(context, scheme, data, active, remainingMs)
+    manager(context).notify(ACTIVITY_TAG, ACTIVITY_ID, notification)
     if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) {
       // Notification timeouts were added in API 26. One inexact alarm also
       // expires cards on Android 7, including when the app process has exited.
@@ -397,6 +415,7 @@ object AgentNotifications {
   )
 
   private fun cancelActivity(context: Context) {
+    AgentLiveKeepAliveService.stop(context)
     manager(context).cancel(ACTIVITY_TAG, ACTIVITY_ID)
     if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) {
       context.getSystemService(AlarmManager::class.java).cancel(expiryIntent(context))

@@ -191,36 +191,16 @@ internal class ActivityPresentation(data: Map<String, String>, private val activ
   private fun buildProgressStyle(
     context: Context,
     tint: Int?
-  ): NotificationCompat.ProgressStyle {
+  ): NotificationCompat.ProgressStyle? {
+    val task = progress ?: return null
     val accent = tint ?: ContextCompat.getColor(context, R.color.agent_activity_working)
-    val task = progress
-    if (task != null) {
-      val style = NotificationCompat.ProgressStyle()
-        .setStyledByProgress(true)
-        .setProgress(task.done.coerceIn(0, task.total))
-      val segments = task.segments.map { length ->
-        NotificationCompat.ProgressStyle.Segment(length).setColor(accent)
-      }
-      return style.setProgressSegments(segments)
+    val style = NotificationCompat.ProgressStyle()
+      .setStyledByProgress(true)
+      .setProgress(task.done.coerceIn(0, task.total))
+    val segments = task.segments.map { length ->
+      NotificationCompat.ProgressStyle.Segment(length).setColor(accent)
     }
-    return when {
-      phase == ActivityPhase.STARTING || phase == ActivityPhase.RUNNING || (active && phase == null) ->
-        NotificationCompat.ProgressStyle().setProgressIndeterminate(true)
-      phase == ActivityPhase.APPROVAL || phase == ActivityPhase.INPUT || phase == ActivityPhase.STALE ->
-        NotificationCompat.ProgressStyle()
-          .setStyledByProgress(true)
-          .setProgress(50)
-          .setProgressSegments(
-            listOf(NotificationCompat.ProgressStyle.Segment(100).setColor(accent))
-          )
-      else ->
-        NotificationCompat.ProgressStyle()
-          .setStyledByProgress(true)
-          .setProgress(100)
-          .setProgressSegments(
-            listOf(NotificationCompat.ProgressStyle.Segment(100).setColor(accent))
-          )
-    }
+    return style.setProgressSegments(segments)
   }
 
   private fun body(context: Context): CharSequence = when {

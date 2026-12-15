@@ -278,8 +278,20 @@ object AgentNotifications {
   @Synchronized
   fun showcase(context: Context, scheme: String, data: Map<String, String>) {
     channels(context)
-    data["alert_id"]?.let { postAlert(context, scheme, data, it) }
+    val alertId = data["alert_id"]
     val active = data["active"] == "true"
+    val hasSteps = (data["activity_progress_total"]?.toIntOrNull() ?: 0) > 0
+    if (alertId != null) {
+      postAlert(context, scheme, data, alertId)
+    }
+    // Avoid stacking a duplicate Finished activity card alongside a single-thread
+    // MessagingStyle alert unless we are retaining segmented task steps.
+    val coveredByAlert = !active && !hasSteps && alertId != null &&
+      data["alert_path"] == data["activity_path"]
+    if (coveredByAlert) {
+      cancelActivity(context)
+      return
+    }
     val notification = buildActivityNotification(context, scheme, data, active, RUNNING_LIFETIME_MS)
     if (active && AgentLiveKeepAliveService.startOrUpdate(context, notification)) {
       manager(context).cancel(ACTIVITY_TAG, ACTIVITY_ID)

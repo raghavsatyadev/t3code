@@ -121,9 +121,10 @@ function extractTodoStepProgress(
   latestUserMessageAt: string | null,
 ): StepProgressSnapshot | null {
   if (!detailResult || typeof detailResult !== "object") return null;
-  const unwrapped = AsyncResult.isAsyncResult(detailResult)
-    ? AsyncResult.getOrNull(detailResult)
-    : detailResult;
+  const unwrapped =
+    "_tag" in detailResult
+      ? AsyncResult.getOrElse(detailResult as AsyncResult.AsyncResult<unknown, unknown>, () => null)
+      : detailResult;
   if (!unwrapped || typeof unwrapped !== "object") return null;
   const rawData = (unwrapped as { readonly data?: Option.Option<unknown> }).data;
   const projection = (

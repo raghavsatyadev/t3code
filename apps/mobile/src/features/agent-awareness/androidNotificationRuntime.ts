@@ -352,8 +352,12 @@ export function installAndroidNotificationRuntime(
     const pendingRequest = parsedHero
       ? extractPendingNotificationRequest(parsedHero.environmentId, parsedHero.threadId)
       : null;
+    const isHeroAwaitingUser =
+      hero.phase === "waiting_for_approval" || hero.phase === "waiting_for_input";
     const newInteractiveRequest =
-      pendingRequest !== null && pendingRequest.requestId !== lastAlertedRequestId;
+      isHeroAwaitingUser &&
+      pendingRequest !== null &&
+      pendingRequest.requestId !== lastAlertedRequestId;
 
     const attentionCount = activeThreads.filter(
       (t) => t.phase === "waiting_for_approval" || t.phase === "waiting_for_input",
@@ -408,9 +412,13 @@ export function installAndroidNotificationRuntime(
       payload.alert_title = newlySettled.title;
       payload.alert_body =
         newlySettled.phase === "waiting_for_approval"
-          ? `Approval needed · ${newlySettled.project}`
+          ? (pendingRequest?.kind === "approval"
+              ? pendingRequest.detail
+              : `Approval needed · ${newlySettled.project}`)
           : newlySettled.phase === "waiting_for_input"
-            ? `Question for you · ${newlySettled.project}`
+            ? (pendingRequest?.kind === "user_input"
+                ? pendingRequest.detail
+                : `Question for you · ${newlySettled.project}`)
             : `Finished · ${newlySettled.project}`;
       payload.alert_path = newlySettled.path;
     }

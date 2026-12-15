@@ -1,8 +1,10 @@
+import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
 import { CommandId, EnvironmentId, MessageId, ThreadId } from "@t3tools/contracts";
 import { AppState, Platform } from "react-native";
 
 import { uuidv4 } from "../../lib/uuid";
 import { appAtomRegistry } from "../../state/atom-registry";
+import { environmentShell } from "../../state/shell";
 import { enqueueThreadOutboxMessage } from "../../state/thread-outbox";
 import { steadyNavigationThreadShellsAtom } from "../../state/threads";
 import {
@@ -28,46 +30,50 @@ function parseThreadPath(
   };
 }
 
-function summarizeThread(thread: Record<string, unknown>): AndroidAutoThreadSummary | null {
-  const environmentId = typeof thread.environmentId === "string" ? thread.environmentId : null;
-  const id = typeof thread.id === "string" ? thread.id : null;
-  if (!environmentId || !id) return null;
-  const title =
-    typeof thread.title === "string" && thread.title.trim().length > 0
-      ? thread.title.trim()
-      : "Untitled thread";
-  const project =
-    typeof thread.projectName === "string"
-      ? thread.projectName
-      : typeof thread.projectTitle === "string"
-        ? thread.projectTitle
-        : "";
-  const hasPendingApproval = Boolean(thread.hasPendingApproval);
-  const hasPendingInput = Boolean(thread.hasPendingUserInput);
-  const isRunning = Boolean(thread.isRunning || thread.activeTurnId);
-  const phase = hasPendingApproval
+function resolveProjectName(
+  thread: EnvironmentThreadShell,
+  projectNames: ReadonlyMap<string, string>,
+): string {
+  const key = `${String(thread.environmentId)}:${String(thread.projectId)}`;
+  return projectNames.get(key) ?? thread.branch ?? "T3 Code";
+}
+
+function summarizeThread(
+  thread: EnvironmentThreadShell,
+  projectNames: ReadonlyMap<string, string>,
+): AndroidAutoThreadSummary {
+  const title = thread.title.trim().length > 0 ? thread.title.trim() : "Untitled thread";
+  const project = resolveProjectName(thread, projectNames);
+  const runtimeStatus = thread.runtime?.status;
+  const isRunning =
+    runtimeStatus === "preparing" ||
+    runtimeStatus === "queued" ||
+    runtimeStatus === "starting" ||
+    runtimeStatus === "running" ||
+    runtimeStatus === "waiting" ||
+    Boolean(thread.remoteWorking);
+  const isFailed = runtimeStatus === "error";
+  const phase = thread.hasPendingApprovals
     ? "waiting_for_approval"
-    : hasPendingInput
+    : thread.hasPendingUserInput
       ? "waiting_for_input"
       : isRunning
         ? "running"
-        : "completed";
-  const status = hasPendingApproval
+        : isFailed
+          ? "failed"
+          : "completed";
+  const status = thread.hasPendingApprovals
     ? "Approval"
-    : hasPendingInput
+    : thread.hasPendingUserInput
       ? "Input"
       : isRunning
         ? "Working"
-        : "Done";
-  const updatedAtRaw = thread.updatedAt ?? thread.lastInteractionAt;
-  const updatedAt =
-    typeof updatedAtRaw === "number"
-      ? updatedAtRaw
-      : typeof updatedAtRaw === "string"
-        ? Date.parse(updatedAtRaw) || Date.now()
-        : Date.now();
+        : isFailed
+          ? "Failed"
+          : "Done";
+  const updatedAt = Date.parse(thread.updatedAt) || Date.now();
   return {
-    path: `/threads/${environmentId}/${id}`,
+    path: `/threads/${String(thread.environmentId)}/${String(thread.id)}`,
     title,
     project,
     status,
@@ -185,15 +191,24 @@ export function installAndroidAutoRuntime(navigate: (href: string) => void): () 
     showAndroidShowcaseAgentActivity(payload);
   };
 
-  const pushThreads = (rawThreads: ReadonlyArray<unknown>): void => {
-    const summaries: Array<AndroidAutoThreadSummary> = [];
-    for (const item of rawThreads) {
-      if (item && typeof item === "object") {
-        const summary = summarizeThread(item as Record<string, unknown>);
-        if (summary) summaries.push(summary);
-      }
-      if (summaries.length >= 12) break;
+  const buildProjectNameMap = (): Map<string, string> => {
+    const map = new Map<string, string>();
+    const shellState = appAtomRegistry.get(environmentShell.stateValueAtom) as
+      | ReadonlyMap<string, { readonly projects?: ReadonlyArray<{ readonly id: string; readonly name: string }> }>
+      | undefined;
+    if (shellState && typeof shellState.forEach === "function") {
+      shellState.forEach((envState, envId) => {
+        for (const project of envState?.projects ?? []) {
+          map.set(`${envId}:${project.id}`, project.name);
+        }
+      });
     }
+    return map;
+  };
+
+  const pushThreads = (rawThreads: ReadonlyArray<EnvironmentThreadShell>): void => {
+    const projectNames = buildProjectNameMap();
+    const summaries = rawThreads.slice(0, 12).map((thread) => summarizeThread(thread, projectNames));
     syncAndroidAutoThreads(summaries);
     mirrorLocalNotification(summaries);
   };

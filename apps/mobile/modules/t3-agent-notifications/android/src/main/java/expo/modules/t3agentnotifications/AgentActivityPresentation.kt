@@ -2,6 +2,7 @@ package expo.modules.t3agentnotifications
 
 import android.content.Context
 import android.graphics.Typeface
+import android.os.Build
 import android.text.SpannableStringBuilder
 import android.text.Spanned
 import android.text.style.ForegroundColorSpan
@@ -86,10 +87,36 @@ internal fun activityPhase(data: Map<String, String>, rows: List<ActivityRow>): 
     else -> rows.firstOrNull()?.let { ActivityPhase.forStatus(it.status) }
   }
 
+internal data class TaskProgress(
+  val done: Int,
+  val total: Int,
+  val segments: List<Int>
+)
+
+internal fun taskProgress(data: Map<String, String>): TaskProgress? {
+  val total = data["activity_progress_total"]?.toIntOrNull()?.takeIf { it > 0 } ?: return null
+  val done = (data["activity_progress_done"]?.toIntOrNull() ?: 0).coerceIn(0, total)
+  val rawSegments = data["activity_progress_segments"]
+    ?.split(',')
+    ?.mapNotNull { it.trim().toIntOrNull()?.takeIf { weight -> weight > 0 } }
+    ?.take(MAX_PROGRESS_SEGMENTS)
+    .orEmpty()
+  val segments = when {
+    rawSegments.isNotEmpty() -> rawSegments
+    total <= MAX_PROGRESS_SEGMENTS -> List(total) { 1 }
+    else -> listOf(total)
+  }
+  return TaskProgress(done = done, total = segments.sum(), segments = segments)
+}
+
+private const val MAX_PROGRESS_SEGMENTS = 12
+
 internal class ActivityPresentation(data: Map<String, String>, private val active: Boolean) {
   private val rows = activityRows(data)
   private val hero = rows.firstOrNull()
   val phase = activityPhase(data, rows)
+  private val detail = data["activity_detail"]?.trim()?.takeIf { it.isNotEmpty() }?.take(160)
+  private val progress = taskProgress(data)
   private val activeCount = data["activity_active_count"]?.toIntOrNull()?.coerceAtLeast(0)
     ?: rows.count { ActivityPhase.forStatus(it.status)?.finished != true }
   private val attentionCount = data["activity_attention_count"]?.toIntOrNull()?.coerceAtLeast(0)
@@ -132,7 +159,9 @@ internal class ActivityPresentation(data: Map<String, String>, private val activ
     val tintedSummary = tint != null && rows.size > 1 && phase != ActivityPhase.RUNNING &&
       phase != ActivityPhase.STARTING
     builder.setContentTitle(if (tintedSummary) tinted(summary, tint!!) else summary)
-    if (rows.size > 1) {
+    if (rows.size == 1) {
+      hero!!.project.takeIf { it.isNotBlank() }?.let { builder.setSubText(it) }
+    } else if (rows.size > 1) {
       builder.setSubText(
         listOfNotNull(
           hero!!.project.takeIf { singleProject && it.isNotBlank() },
@@ -143,20 +172,80 @@ internal class ActivityPresentation(data: Map<String, String>, private val activ
     val body = body(context)
     val lineBreak = body.indexOf('\n')
     val firstLine = if (lineBreak >= 0) body.subSequence(0, lineBreak) else body
-    builder.setContentText(firstLine).setStyle(NotificationCompat.BigTextStyle().bigText(body))
+    builder.setContentText(firstLine)
+    val progressStyle = if (Build.VERSION.SDK_INT >= 36 && rows.size == 1) {
+      buildProgressStyle(context, tint)
+    } else {
+      null
+    }
+    if (progressStyle != null) {
+      builder.setStyle(progressStyle)
+    } else {
+      builder.setStyle(NotificationCompat.BigTextStyle().bigText(body))
+    }
     // Thread update timestamps can change while an approval remains pending.
     // Leave the timer hidden until the payload has a stable phase-entry timestamp.
     builder.setShowWhen(false).setUsesChronometer(false)
   }
 
+  private fun buildProgressStyle(
+    context: Context,
+    tint: Int?
+  ): NotificationCompat.ProgressStyle? {
+    val task = progress ?: return null
+    val doneColor = ContextCompat.getColor(context, R.color.agent_activity_done)
+    val liveColor = tint ?: ContextCompat.getColor(context, R.color.agent_activity_working)
+    val remainingColor = ContextCompat.getColor(context, R.color.agent_activity_waiting)
+    val hasDiscreteSteps = task.segments.size > 1 && task.segments.all { it == 1 }
+    if (!hasDiscreteSteps) {
+      val style = NotificationCompat.ProgressStyle()
+        .setStyledByProgress(true)
+        .setProgress(task.done.coerceIn(0, task.total))
+      val segments = task.segments.map { length ->
+        NotificationCompat.ProgressStyle.Segment(length).setColor(liveColor)
+      }
+      return style.setProgressSegments(segments)
+    }
+    // Scale each discrete step by 2 so the live/ongoing step renders half-filled
+    // between completed (green) and remaining (dim track) segments.
+    val stepCount = task.segments.size
+    val doneSteps = task.done.coerceIn(0, stepCount)
+    val hasLiveStep = active && doneSteps < stepCount
+    val scaledProgress = if (hasLiveStep) doneSteps * 2 + 1 else doneSteps * 2
+    val segments = List(stepCount) { index ->
+      val color = when {
+        index < doneSteps -> doneColor
+        index == doneSteps && hasLiveStep -> liveColor
+        else -> remainingColor
+      }
+      NotificationCompat.ProgressStyle.Segment(2).setColor(color)
+    }
+    return NotificationCompat.ProgressStyle()
+      .setStyledByProgress(true)
+      .setProgress(scaledProgress)
+      .setProgressSegments(segments)
+  }
+
   private fun body(context: Context): CharSequence = when {
     hero == null -> legacyBody
-    rows.size == 1 -> statusLine(context, hero.copy(title = hero.project), "")
+    rows.size == 1 -> singleThreadBody(context, hero)
     else -> SpannableStringBuilder().apply {
       rows.forEachIndexed { index, row ->
         if (index > 0) append("\n")
         append(statusLine(context, row, row.project.takeUnless { singleProject }.orEmpty()))
       }
+    }
+  }
+
+  private fun singleThreadBody(context: Context, row: ActivityRow): CharSequence {
+    val effectivePhase = phase ?: ActivityPhase.forStatus(row.status)
+    val label = effectivePhase?.heading ?: row.status
+    val color = ContextCompat.getColor(context, effectivePhase?.color ?: R.color.agent_activity_waiting)
+    val statusText = tinted(label, color, bold = true)
+    if (detail == null) return statusText
+    return SpannableStringBuilder().apply {
+      append(statusText)
+      append(" · ").append(detail)
     }
   }
 

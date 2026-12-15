@@ -84,6 +84,7 @@ object AgentNotifications {
   @Synchronized
   fun clear(context: Context) {
     cancelActivity(context)
+    AgentActionQueue.clear(context)
     context.getSharedPreferences(STORE, Context.MODE_PRIVATE).edit().clear().apply()
     val manager = manager(context)
     manager.activeNotifications.filter {
@@ -194,16 +195,30 @@ object AgentNotifications {
     val tag = threadGroup?.let { "$ALERT_THREAD_TAG$it" } ?: ALERT_TAG
     val id = if (threadGroup != null) 0 else alertId.hashCode()
     val group = threadGroup ?: ALERT_TAG
-    val notification = base(context, ALERT_CHANNEL)
+    val threadPath = data["alert_path"]?.takeIf { it.startsWith("/threads/") }
+    val project = activityRows(data).firstOrNull()?.project.orEmpty()
+    val builder = base(context, ALERT_CHANNEL)
       .setContentTitle(title).setContentText(body)
-      .setStyle(NotificationCompat.BigTextStyle().bigText(body))
       .setAutoCancel(true)
       .setGroup(group)
       .setContentIntent(
         contentIntent(context, scheme, data["alert_path"], (threadGroup ?: alertId).hashCode()),
       )
-      .build()
-    manager(context).notify(tag, id, notification)
+    val appliedQuickInput = threadPath != null && AgentQuickInput.applyToAlert(
+      context = context,
+      builder = builder,
+      tag = tag,
+      notificationId = id,
+      threadPath = threadPath,
+      title = title,
+      project = project,
+      body = body,
+      data = data,
+    )
+    if (!appliedQuickInput) {
+      builder.setStyle(NotificationCompat.BigTextStyle().bigText(body))
+    }
+    manager(context).notify(tag, id, builder.build())
     postGroupSummary(context, scheme, group, data)
   }
 
@@ -261,8 +276,39 @@ object AgentNotifications {
   @Synchronized
   fun showcase(context: Context, scheme: String, data: Map<String, String>) {
     channels(context)
-    data["alert_id"]?.let { postAlert(context, scheme, data, it) }
-    showActivity(context, scheme, data, data["active"] == "true", RUNNING_LIFETIME_MS)
+    val prefs = context.getSharedPreferences(STORE, Context.MODE_PRIVATE)
+    val alertId = data["alert_id"]
+    val active = data["active"] == "true"
+    val wasActive = prefs.getBoolean("lastActive", false)
+    val prevPath = prefs.getString("lastShowcasePath", null)
+    val curPath = data["activity_path"]
+    if (active && (!wasActive || (curPath != null && curPath != prevPath))) {
+      prefs.edit().putBoolean("dismissed", false).apply()
+    }
+    prefs.edit().putBoolean("lastActive", active).putString("lastShowcasePath", curPath).apply()
+    val hasSteps = (data["activity_progress_total"]?.toIntOrNull() ?: 0) > 0
+    val phase = data["activity_phase"]
+    val needsUser = phase == "waiting_for_approval" || phase == "waiting_for_input"
+    // Avoid stacking a duplicate Finished alert alongside a finished segmented
+    // ProgressStyle card for the same thread; keep separate alerts for
+    // approval/input prompts or completions without segmented steps.
+    val postSeparateAlert = alertId != null && (needsUser || !hasSteps || active)
+    if (postSeparateAlert) {
+      postAlert(context, scheme, data, alertId!!)
+    }
+    val coveredByAlert = !active && !hasSteps && postSeparateAlert &&
+      data["alert_path"] == data["activity_path"]
+    if (coveredByAlert || (prefs.getBoolean("dismissed", false) && !needsUser)) {
+      cancelActivity(context)
+      return
+    }
+    val notification = buildActivityNotification(context, scheme, data, active, RUNNING_LIFETIME_MS)
+    if (active && AgentLiveKeepAliveService.startOrUpdate(context, notification)) {
+      manager(context).cancel(ACTIVITY_TAG, ACTIVITY_ID)
+    } else {
+      AgentLiveKeepAliveService.stop(context)
+      manager(context).notify(ACTIVITY_TAG, ACTIVITY_ID, notification)
+    }
   }
 
   private fun updateActivity(
@@ -328,13 +374,13 @@ object AgentNotifications {
     }
   }
 
-  private fun showActivity(
+  private fun buildActivityNotification(
     context: Context,
     scheme: String,
     data: Map<String, String>,
     active: Boolean,
     remainingMs: Long
-  ) {
+  ): Notification {
     val dismissIntent = PendingIntent.getBroadcast(
       context,
       ACTIVITY_ID,
@@ -355,10 +401,18 @@ object AgentNotifications {
       .setContentIntent(openThread)
       .setDeleteIntent(dismissIntent)
     presentation.applyTo(builder, context)
-    val action = presentation.action
-    if (action != null && openThread != null) builder.addAction(0, action, openThread)
-    if (ongoing) builder.addAction(0, "Dismiss", dismissIntent)
-    manager(context).notify(ACTIVITY_TAG, ACTIVITY_ID, builder.build())
+    return builder.build()
+  }
+
+  private fun showActivity(
+    context: Context,
+    scheme: String,
+    data: Map<String, String>,
+    active: Boolean,
+    remainingMs: Long
+  ) {
+    val notification = buildActivityNotification(context, scheme, data, active, remainingMs)
+    manager(context).notify(ACTIVITY_TAG, ACTIVITY_ID, notification)
     if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) {
       // Notification timeouts were added in API 26. One inexact alarm also
       // expires cards on Android 7, including when the app process has exited.
@@ -380,6 +434,7 @@ object AgentNotifications {
   )
 
   private fun cancelActivity(context: Context) {
+    AgentLiveKeepAliveService.stop(context)
     manager(context).cancel(ACTIVITY_TAG, ACTIVITY_ID)
     if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) {
       context.getSystemService(AlarmManager::class.java).cancel(expiryIntent(context))

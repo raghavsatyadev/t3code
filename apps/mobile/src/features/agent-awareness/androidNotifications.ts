@@ -2,12 +2,25 @@ import Constants from "expo-constants";
 import { requireOptionalNativeModule } from "expo";
 import { Linking, Platform } from "react-native";
 
+export interface AndroidAgentActionEvent {
+  id: string;
+  kind: "approve" | "deny" | "user_input" | string;
+  threadPath: string;
+  text: string | null;
+  createdAt: number;
+}
+
 interface AndroidAgentNotifications {
   configure(deviceId: string, userId: string, scheme: string, ongoingEnabled: boolean): void;
   clear(): void;
   setThreadOnScreen?(path: string | null): void;
   openLiveUpdateSettings?(): boolean;
   showShowcaseActivity?(scheme: string, data: Record<string, string>): void;
+  consumePendingAgentActions?(): Array<AndroidAgentActionEvent>;
+  addListener?(
+    eventName: "onAgentAction",
+    listener: (event: AndroidAgentActionEvent) => void,
+  ): { remove(): void };
 }
 
 const native =
@@ -54,4 +67,15 @@ export async function openAndroidLiveUpdateSettings(): Promise<void> {
   if (!native?.openLiveUpdateSettings?.()) {
     await Linking.openSettings();
   }
+}
+
+export function consumePendingAndroidAgentActions(): Array<AndroidAgentActionEvent> {
+  return native?.consumePendingAgentActions?.() ?? [];
+}
+
+export function subscribeAndroidAgentActions(
+  listener: (event: AndroidAgentActionEvent) => void,
+): () => void {
+  const subscription = native?.addListener?.("onAgentAction", listener);
+  return () => subscription?.remove();
 }

@@ -334,10 +334,10 @@ class AgentNotificationsTest : AgentNotificationsFixture() {
       "Approval $title · Project",
       card.extras.getCharSequence(Notification.EXTRA_TEXT).toString()
     )
-    assertEquals(listOf("Approve", "Dismiss"), card.actions.map { it.title.toString() })
+    assertTrue(card.actions.isNullOrEmpty())
     assertEquals(
       "t3code-dev://threads/environment/thread",
-      shadowOf(card.actions[0].actionIntent).savedIntent.dataString
+      shadowOf(card.contentIntent).savedIntent.dataString
     )
     assertEquals("Approve", card.extras.getString(NotificationCompat.EXTRA_SHORT_CRITICAL_TEXT))
 
@@ -351,10 +351,10 @@ class AgentNotificationsTest : AgentNotificationsFixture() {
     )
     val next = manager.activeNotifications.single().notification
     assertEquals("2 need you", next.extras.getCharSequence(Notification.EXTRA_TITLE).toString())
-    assertEquals("Answer", next.actions[0].title.toString())
+    assertTrue(next.actions.isNullOrEmpty())
     assertEquals(
       "t3code-dev://threads/another-environment/another-thread",
-      shadowOf(next.actions[0].actionIntent).savedIntent.dataString
+      shadowOf(next.contentIntent).savedIntent.dataString
     )
     assertEquals("Answer", next.extras.getString(NotificationCompat.EXTRA_SHORT_CRITICAL_TEXT))
   }
@@ -383,7 +383,7 @@ class AgentNotificationsTest : AgentNotificationsFixture() {
   }
 
   @Test
-  fun aSingleThreadUsesItsTitleAndNeverShowsAProgressBar() {
+  fun aSingleThreadUsesSubTextAndProgressStyleOnAndroid16() {
     lifecycle.currentState = Lifecycle.State.RESUMED
     val data = update("work", true) + mapOf(
       "activity_line_0" to "Working	Update dashboard	Project",
@@ -396,12 +396,14 @@ class AgentNotificationsTest : AgentNotificationsFixture() {
       working.extras.getCharSequence(Notification.EXTRA_TITLE).toString()
     )
     assertEquals(
-      "Working Project",
-      working.extras.getCharSequence(Notification.EXTRA_BIG_TEXT).toString()
+      "Working",
+      working.extras.getCharSequence(Notification.EXTRA_TEXT).toString()
     )
-    assertEquals(null, working.extras.getString(Notification.EXTRA_SUB_TEXT))
+    assertEquals("Project", working.extras.getString(Notification.EXTRA_SUB_TEXT))
     assertEquals("Working", working.extras.getString(NotificationCompat.EXTRA_SHORT_CRITICAL_TEXT))
     assertFalse(working.extras.getBoolean(Notification.EXTRA_SHOW_CHRONOMETER))
+    val expectedTemplate = "android.app.Notification\$BigTextStyle"
+    assertEquals(expectedTemplate, working.extras.getString(Notification.EXTRA_TEMPLATE))
     for (phase in listOf(
       "waiting_for_approval",
       "waiting_for_input",
@@ -419,10 +421,7 @@ class AgentNotificationsTest : AgentNotificationsFixture() {
         )
       )
       val card = manager.activeNotifications.single().notification
-      assertEquals(
-        "android.app.Notification\$BigTextStyle",
-        card.extras.getString(Notification.EXTRA_TEMPLATE)
-      )
+      assertEquals(expectedTemplate, card.extras.getString(Notification.EXTRA_TEMPLATE))
       assertEquals(
         active || Build.VERSION.SDK_INT >= 36,
         NotificationCompat.isRequestPromotedOngoing(card)
@@ -438,8 +437,37 @@ class AgentNotificationsTest : AgentNotificationsFixture() {
           },
           card.extras.getString(NotificationCompat.EXTRA_SHORT_CRITICAL_TEXT)
         )
-        assertEquals(if (Build.VERSION.SDK_INT >= 36) 1 else 0, card.actions?.size ?: 0)
+        assertEquals(0, card.actions?.size ?: 0)
       }
+    }
+  }
+
+  @Test
+  fun singleThreadDetailAndTaskSegmentsRenderCleanly() {
+    lifecycle.currentState = Lifecycle.State.RESUMED
+    AgentNotifications.receive(
+      context,
+      update("tasks", true) + mapOf(
+        "activity_line_0" to "Working	Refactor parser	CurrentProjects",
+        "activity_phase" to "running",
+        "activity_detail" to "Running unit tests (2/4)",
+        "activity_progress_done" to "2",
+        "activity_progress_total" to "4",
+      )
+    )
+    val card = manager.activeNotifications.single().notification
+    assertEquals("Refactor parser", card.extras.getCharSequence(Notification.EXTRA_TITLE).toString())
+    assertEquals("CurrentProjects", card.extras.getString(Notification.EXTRA_SUB_TEXT))
+    assertEquals(
+      "Working · Running unit tests (2/4)",
+      card.extras.getCharSequence(Notification.EXTRA_TEXT).toString()
+    )
+    if (Build.VERSION.SDK_INT >= 36) {
+      assertEquals(
+        "android.app.Notification\$ProgressStyle",
+        card.extras.getString(Notification.EXTRA_TEMPLATE)
+      )
+      assertEquals(5, card.extras.getInt(NotificationCompat.EXTRA_PROGRESS))
     }
   }
 
@@ -454,8 +482,8 @@ class AgentNotificationsTest : AgentNotificationsFixture() {
     )
     val card = manager.activeNotifications.single().notification
     assertEquals("Choose an icon", card.extras.getCharSequence(Notification.EXTRA_TITLE).toString())
-    assertEquals("Answer", card.actions.first().title.toString())
-    assertEquals(2, card.actions.size)
+    assertTrue(card.actions.isNullOrEmpty())
+    assertEquals("Answer", card.extras.getString(NotificationCompat.EXTRA_SHORT_CRITICAL_TEXT))
     assertFalse(card.extras.getBoolean(Notification.EXTRA_SHOW_CHRONOMETER))
   }
 
@@ -714,8 +742,12 @@ class AgentNotificationChannelsTest {
       completedCard.notification.extras.getString(Notification.EXTRA_TITLE)
     )
     assertEquals(
-      "Done Test project",
+      "Finished",
       completedCard.notification.extras.getCharSequence(Notification.EXTRA_TEXT).toString()
+    )
+    assertEquals(
+      "Test project",
+      completedCard.notification.extras.getString(Notification.EXTRA_SUB_TEXT)
     )
     val promoted = Build.VERSION.SDK_INT >= 36
     assertEquals(promoted, NotificationCompat.isRequestPromotedOngoing(completedCard.notification))
@@ -728,13 +760,10 @@ class AgentNotificationChannelsTest {
       completedCard.notification.extras.getString(NotificationCompat.EXTRA_SHORT_CRITICAL_TEXT)
     )
 
-    if (promoted) {
-      val dismiss = completedCard.notification.actions.single()
-      assertEquals("Dismiss", dismiss.title.toString())
-      AgentActivityDismissReceiver().onReceive(context, shadowOf(dismiss.actionIntent).savedIntent)
-    } else {
-      AgentNotifications.dismiss(context)
-    }
+    assertTrue(completedCard.notification.actions.isNullOrEmpty())
+    val deleteIntent = completedCard.notification.deleteIntent
+    assertTrue(deleteIntent != null)
+    AgentActivityDismissReceiver().onReceive(context, shadowOf(deleteIntent).savedIntent)
     AgentNotifications.receive(context, finished)
     assertTrue(manager.activeNotifications.isEmpty())
 
@@ -837,5 +866,86 @@ class AgentNotificationsCompletionTest : AgentNotificationsFixture() {
     shadowOf(manager).setNotificationsEnabled(false)
     AgentNotifications.receive(context, update("revoked-permission", true))
     assertEquals(1, manager.activeNotifications.size)
+  }
+
+  @Test
+  fun approvalAlertShowsDirectApproveAndDenyActions() {
+    val now = System.currentTimeMillis()
+    AgentNotifications.showcase(
+      context,
+      "t3code-preview",
+      mapOf(
+        "active" to "true",
+        "activity_phase" to "waiting_for_approval",
+        "activity_path" to "/threads/env-1/thread-1",
+        "activity_line_0" to "Approval\tDeploy\tCurrentProjects",
+        "request_id" to "req-approve-1",
+        "alert_id" to "alert-approve-1",
+        "alert_group" to "env-1/thread-1",
+        "alert_title" to "Deploy",
+        "alert_body" to "Run adb install?",
+        "alert_path" to "/threads/env-1/thread-1",
+        "updated_at" to now.toString()
+      )
+    )
+    val alert = manager.activeNotifications.first { it.tag.startsWith("t3-agent-alert") }.notification
+    assertEquals(listOf("Approve", "Deny"), alert.actions.map { it.title.toString() })
+    AgentQuickActionReceiver().onReceive(context, shadowOf(alert.actions[0].actionIntent).savedIntent)
+    val queued = AgentActionQueue.consumePending(context).single()
+    assertEquals("approve", queued.kind)
+    assertEquals("/threads/env-1/thread-1", queued.threadPath)
+    assertTrue(queued.text.orEmpty().contains("req-approve-1"))
+  }
+
+  @Test
+  fun shortYesNoInputShowsDirectButtonsAndLongInputUsesQuickPopup() {
+    val now = System.currentTimeMillis()
+    val yesNoPayload = """{"requestId":"req-yn","questions":[{"id":"q1","header":"Confirm","question":"Proceed now?","options":[{"label":"Yes","description":"","value":"Yes"},{"label":"No","description":"","value":"No"}],"multiSelect":false,"allowCustomAnswer":false}]}"""
+    AgentNotifications.showcase(
+      context,
+      "t3code-preview",
+      mapOf(
+        "active" to "true",
+        "activity_phase" to "waiting_for_input",
+        "activity_path" to "/threads/env-1/thread-1",
+        "activity_line_0" to "Input\tConfirm\tCurrentProjects",
+        "input_payload" to yesNoPayload,
+        "alert_id" to "alert-yn",
+        "alert_group" to "env-1/thread-1",
+        "alert_title" to "Confirm",
+        "alert_body" to "Proceed now?",
+        "alert_path" to "/threads/env-1/thread-1",
+        "updated_at" to now.toString()
+      )
+    )
+    val ynAlert = manager.activeNotifications.first { it.tag.startsWith("t3-agent-alert") }.notification
+    assertEquals(listOf("Yes", "No"), ynAlert.actions.map { it.title.toString() })
+    AgentQuickActionReceiver().onReceive(context, shadowOf(ynAlert.actions[0].actionIntent).savedIntent)
+    val ynAction = AgentActionQueue.consumePending(context).single()
+    assertEquals("user_input", ynAction.kind)
+    assertTrue(ynAction.text.orEmpty().contains("\"q1\":\"Yes\""))
+
+    val longPayload = """{"requestId":"req-long","questions":[{"id":"q1","header":"Strategy","question":"Which rollout strategy should we use?","options":[{"label":"Preview APK","description":"Installs side-by-side without replacing Play Store build.","value":"preview"},{"label":"Debug APK","description":"Requires Metro dev bundler.","value":"debug"}],"multiSelect":false,"allowCustomAnswer":true}]}"""
+    AgentNotifications.showcase(
+      context,
+      "t3code-preview",
+      mapOf(
+        "active" to "true",
+        "activity_phase" to "waiting_for_input",
+        "activity_path" to "/threads/env-1/thread-2",
+        "activity_line_0" to "Input\tStrategy\tCurrentProjects",
+        "input_payload" to longPayload,
+        "alert_id" to "alert-long",
+        "alert_group" to "env-1/thread-2",
+        "alert_title" to "Strategy",
+        "alert_body" to "Which rollout strategy should we use?",
+        "alert_path" to "/threads/env-1/thread-2",
+        "updated_at" to (now + 1000).toString()
+      )
+    )
+    val longAlert = manager.activeNotifications.first { it.tag == "t3-agent-alert-thread:env-1/thread-2" }.notification
+    assertEquals(listOf("Quick popup"), longAlert.actions.map { it.title.toString() })
+    val sheetIntent = shadowOf(longAlert.actions[0].actionIntent).savedIntent
+    assertEquals(AgentQuickAnswerActivity::class.java.name, sheetIntent.component?.className)
   }
 }

@@ -7,6 +7,7 @@ import { enqueueThreadOutboxMessage } from "../../state/thread-outbox";
 import { steadyNavigationThreadShellsAtom } from "../../state/threads";
 import {
   consumePendingAndroidAutoActions,
+  showAndroidShowcaseAgentActivity,
   subscribeAndroidAutoActions,
   syncAndroidAutoThreads,
   type AndroidAutoActionEvent,
@@ -116,6 +117,74 @@ export function installAndroidAutoRuntime(navigate: (href: string) => void): () 
     }
   };
 
+  const previousPhaseByPath = new Map<string, string>();
+  let lastActivitySignature = "";
+
+  const mirrorLocalNotification = (summaries: ReadonlyArray<AndroidAutoThreadSummary>): void => {
+    const activeThreads = summaries.filter(
+      (t) =>
+        t.phase === "running" ||
+        t.phase === "waiting_for_approval" ||
+        t.phase === "waiting_for_input",
+    );
+    const newlySettled = summaries.find((t) => {
+      const prev = previousPhaseByPath.get(t.path);
+      return (
+        prev !== undefined &&
+        prev !== t.phase &&
+        (t.phase === "completed" ||
+          t.phase === "waiting_for_approval" ||
+          t.phase === "waiting_for_input")
+      );
+    });
+    for (const t of summaries) {
+      previousPhaseByPath.set(t.path, t.phase);
+    }
+    const visibleRows = activeThreads.length > 0 ? activeThreads.slice(0, 5) : newlySettled ? [newlySettled] : [];
+    if (visibleRows.length === 0) return;
+
+    const hero = visibleRows[0]!;
+    const attentionCount = activeThreads.filter(
+      (t) => t.phase === "waiting_for_approval" || t.phase === "waiting_for_input",
+    ).length;
+    const isActive = activeThreads.length > 0;
+    const signature = [
+      isActive ? "1" : "0",
+      hero.path,
+      hero.phase,
+      hero.title,
+      String(activeThreads.length),
+      newlySettled ? `${newlySettled.path}:${newlySettled.phase}` : "",
+    ].join("|");
+    if (signature === lastActivitySignature) return;
+    lastActivitySignature = signature;
+
+    const payload: Record<string, string> = {
+      active: String(isActive),
+      activity_phase: hero.phase,
+      activity_active_count: String(activeThreads.length),
+      activity_attention_count: String(attentionCount),
+      activity_path: hero.path,
+      updated_at: String(Date.now()),
+    };
+    visibleRows.forEach((row, index) => {
+      payload[`activity_line_${index}`] = `${row.status}\t${row.title}\t${row.project}`;
+    });
+    if (newlySettled) {
+      payload.alert_id = `local:${newlySettled.path}:${newlySettled.phase}:${Date.now()}`;
+      payload.alert_group = newlySettled.path.replace(/^\/threads\//, "");
+      payload.alert_title = newlySettled.title;
+      payload.alert_body =
+        newlySettled.phase === "waiting_for_approval"
+          ? `Approval needed · ${newlySettled.project}`
+          : newlySettled.phase === "waiting_for_input"
+            ? `Question for you · ${newlySettled.project}`
+            : `Finished · ${newlySettled.project}`;
+      payload.alert_path = newlySettled.path;
+    }
+    showAndroidShowcaseAgentActivity(payload);
+  };
+
   const pushThreads = (rawThreads: ReadonlyArray<unknown>): void => {
     const summaries: Array<AndroidAutoThreadSummary> = [];
     for (const item of rawThreads) {
@@ -126,6 +195,7 @@ export function installAndroidAutoRuntime(navigate: (href: string) => void): () 
       if (summaries.length >= 12) break;
     }
     syncAndroidAutoThreads(summaries);
+    mirrorLocalNotification(summaries);
   };
 
   const unsubscribeThreads = appAtomRegistry.subscribe(

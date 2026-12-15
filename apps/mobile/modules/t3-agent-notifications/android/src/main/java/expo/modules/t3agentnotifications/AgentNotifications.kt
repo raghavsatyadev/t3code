@@ -281,12 +281,16 @@ object AgentNotifications {
     val alertId = data["alert_id"]
     val active = data["active"] == "true"
     val hasSteps = (data["activity_progress_total"]?.toIntOrNull() ?: 0) > 0
-    if (alertId != null) {
-      postAlert(context, scheme, data, alertId)
+    val phase = data["activity_phase"]
+    val needsUser = phase == "waiting_for_approval" || phase == "waiting_for_input"
+    // Avoid stacking a duplicate Finished alert alongside a finished segmented
+    // ProgressStyle card for the same thread; keep separate MessagingStyle alerts
+    // for approval/input prompts or completions without segmented steps.
+    val postSeparateAlert = alertId != null && (needsUser || !hasSteps || active)
+    if (postSeparateAlert) {
+      postAlert(context, scheme, data, alertId!!)
     }
-    // Avoid stacking a duplicate Finished activity card alongside a single-thread
-    // MessagingStyle alert unless we are retaining segmented task steps.
-    val coveredByAlert = !active && !hasSteps && alertId != null &&
+    val coveredByAlert = !active && !hasSteps && postSeparateAlert &&
       data["alert_path"] == data["activity_path"]
     if (coveredByAlert) {
       cancelActivity(context)

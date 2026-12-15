@@ -456,6 +456,7 @@ class AgentNotificationsTest : AgentNotificationsFixture() {
       )
     )
     val card = manager.activeNotifications.single().notification
+    assertEquals(0, card.flags and Notification.FLAG_AUTO_CANCEL)
     assertEquals("Refactor parser", card.extras.getCharSequence(Notification.EXTRA_TITLE).toString())
     assertEquals("CurrentProjects", card.extras.getString(Notification.EXTRA_SUB_TEXT))
     assertEquals(

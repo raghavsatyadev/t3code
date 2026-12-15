@@ -22,10 +22,11 @@
       android:foregroundServiceType="dataSync" />
     <service
       android:name=".T3CarAppService"
-      android:exported="true">
+      android:exported="true"
+      android:label="T3 Code">
       <intent-filter>
         <action android:name="androidx.car.app.CarAppService" />
-        <category android:name="androidx.car.app.category.MESSAGING" />
+        <category android:name="androidx.car.app.category.IOT" />
       </intent-filter>
     </service>
     <activity

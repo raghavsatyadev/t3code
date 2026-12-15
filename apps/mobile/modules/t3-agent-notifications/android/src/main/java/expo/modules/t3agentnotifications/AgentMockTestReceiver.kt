@@ -161,6 +161,22 @@ class AgentMockTestReceiver : BroadcastReceiver() {
         "alert_path" to "/threads/mock-env/mock-long-steps",
         "updated_at" to now.toString()
       )
+      "input_grid" -> mapOf(
+        "active" to "true",
+        "activity_phase" to "waiting_for_input",
+        "activity_active_count" to "1",
+        "activity_attention_count" to "1",
+        "activity_path" to "/threads/mock-env/mock-grid",
+        "activity_line_0" to "Input\tBuild Target\tCurrentProjects",
+        "activity_detail" to "Which build artifact should we produce?",
+        "input_payload" to """{"requestId":"mock-req-grid","questions":[{"id":"target","header":"Build Target","question":"Which build artifact should we produce?","options":[{"label":"ARM64 APK (Recommended)","description":"Fastest phone install","value":"arm64"},{"label":"Universal APK","description":"All Android ABIs","value":"universal"},{"label":"Debug APK","description":"With Metro hot reload","value":"debug"},{"label":"Desktop MSI","description":"Windows installer","value":"msi"}],"multiSelect":false,"allowCustomAnswer":true}]}""",
+        "alert_id" to "mock-grid-$now",
+        "alert_group" to "mock-env/mock-grid",
+        "alert_title" to "Build Target",
+        "alert_body" to "Which build artifact should we produce?",
+        "alert_path" to "/threads/mock-env/mock-grid",
+        "updated_at" to now.toString()
+      )
       "input_multiselect" -> mapOf(
         "active" to "true",
         "activity_phase" to "waiting_for_input",

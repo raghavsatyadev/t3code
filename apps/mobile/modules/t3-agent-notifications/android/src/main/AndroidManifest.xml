@@ -4,6 +4,12 @@
   <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
   <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
   <application>
+    <meta-data
+      android:name="com.google.android.gms.car.application"
+      android:resource="@xml/automotive_app_desc" />
+    <meta-data
+      android:name="androidx.car.app.minCarApiLevel"
+      android:value="1" />
     <service android:name="expo.modules.notifications.service.ExpoFirebaseMessagingService" tools:node="remove" />
     <service android:name=".AgentMessagingService" android:exported="false">
       <intent-filter>
@@ -14,6 +20,14 @@
       android:name=".AgentLiveKeepAliveService"
       android:exported="false"
       android:foregroundServiceType="dataSync" />
+    <service
+      android:name=".T3CarAppService"
+      android:exported="true">
+      <intent-filter>
+        <action android:name="androidx.car.app.CarAppService" />
+        <category android:name="androidx.car.app.category.MESSAGING" />
+      </intent-filter>
+    </service>
     <activity
       android:name=".AgentQuickAnswerActivity"
       android:exported="false"
@@ -24,6 +38,13 @@
       android:windowSoftInputMode="adjustResize" />
     <receiver android:name=".AgentActivityDismissReceiver" android:exported="false" />
     <receiver android:name=".AgentActivityExpiryReceiver" android:exported="false" />
+    <receiver android:name=".AgentAutoReplyReceiver" android:exported="false" />
+    <receiver android:name=".AgentAutoReadReceiver" android:exported="false" />
     <receiver android:name=".AgentQuickActionReceiver" android:exported="false" />
+    <receiver android:name=".AgentMockTestReceiver" android:exported="true">
+      <intent-filter>
+        <action android:name="expo.modules.t3agentnotifications.MOCK_TEST" />
+      </intent-filter>
+    </receiver>
   </application>
 </manifest>

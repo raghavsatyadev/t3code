@@ -84,7 +84,7 @@ object AgentNotifications {
   @Synchronized
   fun clear(context: Context) {
     cancelActivity(context)
-    AgentActionQueue.clear(context)
+    CarThreadStore.clear(context)
     context.getSharedPreferences(STORE, Context.MODE_PRIVATE).edit().clear().apply()
     val manager = manager(context)
     manager.activeNotifications.filter {
@@ -133,6 +133,7 @@ object AgentNotifications {
     val fresh = System.currentTimeMillis() - updatedAt in -MAX_MESSAGE_AGE_MS..MAX_MESSAGE_AGE_MS
     if (registered && fresh && NotificationManagerCompat.from(context).areNotificationsEnabled()) {
       channels(context)
+      CarThreadStore.updateFromPush(context, data, updatedAt)
       val scheme = prefs.getString("scheme", "t3code") ?: "t3code"
       val alerted = showAlert(context, prefs, scheme, data)
       updateActivity(context, prefs, data, updatedAt, alerted)
@@ -216,7 +217,22 @@ object AgentNotifications {
       data = data,
     )
     if (!appliedQuickInput) {
-      builder.setStyle(NotificationCompat.BigTextStyle().bigText(body))
+      if (threadGroup != null && threadPath != null) {
+        val timestamp = data["updated_at"]?.toLongOrNull() ?: System.currentTimeMillis()
+        AgentAutoMessaging.applyToAlert(
+          context = context,
+          builder = builder,
+          channelId = ALERT_CHANNEL,
+          tag = tag,
+          notificationId = id,
+          threadPath = threadPath,
+          title = title,
+          body = body,
+          timestamp = timestamp,
+        )
+      } else {
+        builder.setStyle(NotificationCompat.BigTextStyle().bigText(body))
+      }
     }
     manager(context).notify(tag, id, builder.build())
     postGroupSummary(context, scheme, group, data)

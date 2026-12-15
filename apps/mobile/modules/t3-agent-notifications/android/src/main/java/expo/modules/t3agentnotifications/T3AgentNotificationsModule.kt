@@ -58,6 +58,10 @@ class T3AgentNotificationsModule : Module() {
       AgentNotifications.setThreadOnScreen(path)
     }
 
+    Function("syncAutoThreads") { threadsJson: String ->
+      appContext.reactContext?.let { CarThreadStore.replaceFromJson(it, threadsJson) }
+    }
+
     Function("consumePendingAgentActions") {
       val context = appContext.reactContext ?: return@Function emptyList<Map<String, Any?>>()
       AgentActionQueue.consumePending(context).map { event ->

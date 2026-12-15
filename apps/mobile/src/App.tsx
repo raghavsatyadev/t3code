@@ -40,7 +40,7 @@ import {
   installAgentNotificationNavigation,
   setAgentNotificationPathname,
 } from "./features/agent-awareness/notificationNavigation";
-import { installAndroidNotificationRuntime } from "./features/agent-awareness/androidNotificationRuntime";
+import { installAndroidAutoRuntime } from "./features/agent-awareness/androidAutoRuntime";
 import {
   installAppShortcuts,
   republishAppShortcuts,
@@ -243,7 +243,7 @@ const appServiceDisposers = [
   installComposerAttachmentUploads(),
   startIncomingShareInbox(),
   installAgentNotificationNavigation(linkToAppPath),
-  installAndroidNotificationRuntime(linkToAppPath),
+  installAndroidAutoRuntime(linkToAppPath),
   installAppShortcuts(linkToAppPath),
   installAppUpdateChecks(),
   installShowcaseCapture(rootPathnameFromState),

@@ -472,6 +472,53 @@ class AgentNotificationsTest : AgentNotificationsFixture() {
   }
 
   @Test
+  fun singleThreadAlertIncludesAndroidAutoMessagingActionsAndSyncsCarStore() {
+    AgentNotifications.receive(
+      context,
+      update("auto-alert", false) + mapOf(
+        "activity_line_0" to "Done	Fix build	CurrentProjects",
+        "activity_phase" to "completed",
+      )
+    )
+    val alert = manager.activeNotifications.single { it.tag.startsWith("t3-agent-alert") }
+    assertEquals(
+      "android.app.Notification\$MessagingStyle",
+      alert.notification.extras.getString(Notification.EXTRA_TEMPLATE)
+    )
+    val actionTitles = alert.notification.actions.map { it.title.toString() }
+    assertEquals(listOf("Reply", "Mark as read"), actionTitles)
+    assertEquals(
+      AgentAutoMessaging.EXTRA_VOICE_REPLY,
+      alert.notification.actions[0].remoteInputs?.single()?.resultKey
+    )
+
+    val threads = CarThreadStore.loadThreads(context)
+    assertEquals(1, threads.size)
+    assertEquals("/threads/environment/thread", threads.single().path)
+
+    val replyIntent = shadowOf(alert.notification.actions[0].actionIntent).savedIntent
+    val results = android.os.Bundle().apply {
+      putCharSequence(AgentAutoMessaging.EXTRA_VOICE_REPLY, "Ship it")
+    }
+    androidx.core.app.RemoteInput.addResultsToIntent(
+      arrayOf(
+        androidx.core.app.RemoteInput.Builder(AgentAutoMessaging.EXTRA_VOICE_REPLY).build()
+      ),
+      replyIntent,
+      results
+    )
+    AgentAutoReplyReceiver().onReceive(context, replyIntent)
+    val pending = CarThreadStore.consumePendingActions(context)
+    assertEquals(1, pending.size)
+    assertEquals("reply", pending.single().kind)
+    assertEquals("Ship it", pending.single().text)
+
+    val readIntent = shadowOf(alert.notification.actions[1].actionIntent).savedIntent
+    AgentAutoReadReceiver().onReceive(context, readIntent)
+    assertTrue(manager.activeNotifications.none { it.tag.startsWith("t3-agent-alert") })
+  }
+
+  @Test
   fun olderRelayRowsStillSelectTheNativeStateAndAction() {
     lifecycle.currentState = Lifecycle.State.RESUMED
     AgentNotifications.receive(

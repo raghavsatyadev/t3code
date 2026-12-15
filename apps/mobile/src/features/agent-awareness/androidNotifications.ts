@@ -2,6 +2,16 @@ import Constants from "expo-constants";
 import { requireOptionalNativeModule } from "expo";
 import { Linking, Platform } from "react-native";
 
+export interface AndroidAutoThreadSummary {
+  path: string;
+  title: string;
+  project: string;
+  status: string;
+  phase: string;
+  detail: string;
+  updatedAt: number;
+}
+
 export interface AndroidAgentActionEvent {
   id: string;
   kind: "approve" | "deny" | "user_input" | string;
@@ -16,6 +26,7 @@ interface AndroidAgentNotifications {
   setThreadOnScreen?(path: string | null): void;
   openLiveUpdateSettings?(): boolean;
   showShowcaseActivity?(scheme: string, data: Record<string, string>): void;
+  syncAutoThreads?(threadsJson: string): void;
   consumePendingAgentActions?(): Array<AndroidAgentActionEvent>;
   addListener?(
     eventName: "onAgentAction",
@@ -67,6 +78,10 @@ export async function openAndroidLiveUpdateSettings(): Promise<void> {
   if (!native?.openLiveUpdateSettings?.()) {
     await Linking.openSettings();
   }
+}
+
+export function syncAndroidAutoThreads(threads: ReadonlyArray<AndroidAutoThreadSummary>): void {
+  native?.syncAutoThreads?.(JSON.stringify(threads));
 }
 
 export function consumePendingAndroidAgentActions(): Array<AndroidAgentActionEvent> {

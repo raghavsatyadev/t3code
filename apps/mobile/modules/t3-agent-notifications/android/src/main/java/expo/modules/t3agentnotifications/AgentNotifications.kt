@@ -46,7 +46,7 @@ object AgentNotifications {
   private const val STORE = "t3-agent-notifications"
   private const val ACTIVITY_CHANNEL = "agent-activity"
   private const val ALERT_CHANNEL = "agent-alerts"
-  private const val ACTIVITY_TAG = "t3-agent-activity"
+  internal const val ACTIVITY_TAG = "t3-agent-activity"
   private const val ALERT_TAG = "t3-agent-alert"
   private const val ALERT_THREAD_TAG = "$ALERT_TAG-thread:"
   private const val ACTIVITY_ID = 73001
@@ -289,10 +289,11 @@ object AgentNotifications {
     val hasSteps = (data["activity_progress_total"]?.toIntOrNull() ?: 0) > 0
     val phase = data["activity_phase"]
     val needsUser = phase == "waiting_for_approval" || phase == "waiting_for_input"
-    // Avoid stacking a duplicate Finished alert alongside a finished segmented
-    // ProgressStyle card for the same thread; keep separate alerts for
-    // approval/input prompts or completions without segmented steps.
-    val postSeparateAlert = alertId != null && (needsUser || !hasSteps || active)
+    val inlineInteractive = needsUser && !hasSteps && AgentQuickInput.hasInteractiveInput(data)
+    // Reuse the main session notification for questions/approvals when no live
+    // step bar is shown; post a separate alert when a step bar is active.
+    val postSeparateAlert =
+      alertId != null && !inlineInteractive && (needsUser || !hasSteps || active)
     if (postSeparateAlert) {
       postAlert(context, scheme, data, alertId!!)
     }
@@ -315,6 +316,7 @@ object AgentNotifications {
       active,
       RUNNING_LIFETIME_MS,
       groupKey = if (groupedThreads.size > 1) AgentActivityGrouping.ACTIVITY_GROUP else null,
+      inlineInteractive = inlineInteractive,
     )
     if (active && AgentLiveKeepAliveService.startOrUpdate(context, notification)) {
       manager(context).cancel(ACTIVITY_TAG, ACTIVITY_ID)
@@ -403,7 +405,8 @@ object AgentNotifications {
     data: Map<String, String>,
     active: Boolean,
     remainingMs: Long,
-    groupKey: String? = null
+    groupKey: String? = null,
+    inlineInteractive: Boolean = false
   ): Notification {
     val dismissIntent = PendingIntent.getBroadcast(
       context,
@@ -428,6 +431,23 @@ object AgentNotifications {
       builder.setGroup(groupKey).setSortKey("00")
     }
     presentation.applyTo(builder, context)
+    if (inlineInteractive) {
+      val threadPath = data["activity_path"]?.takeIf { it.startsWith("/threads/") }
+      val hero = activityRows(data).firstOrNull()
+      if (threadPath != null) {
+        AgentQuickInput.applyToAlert(
+          context = context,
+          builder = builder,
+          tag = ACTIVITY_TAG,
+          notificationId = ACTIVITY_ID,
+          threadPath = threadPath,
+          title = hero?.title ?: presentation.summary,
+          project = hero?.project.orEmpty(),
+          body = data["alert_body"] ?: data["activity_detail"] ?: presentation.summary,
+          data = data,
+        )
+      }
+    }
     return builder.build()
   }
 

@@ -880,6 +880,8 @@ class AgentNotificationsCompletionTest : AgentNotificationsFixture() {
         "activity_phase" to "waiting_for_approval",
         "activity_path" to "/threads/env-1/thread-1",
         "activity_line_0" to "Approval\tDeploy\tCurrentProjects",
+        "activity_progress_done" to "1",
+        "activity_progress_total" to "3",
         "request_id" to "req-approve-1",
         "alert_id" to "alert-approve-1",
         "alert_group" to "env-1/thread-1",
@@ -910,6 +912,8 @@ class AgentNotificationsCompletionTest : AgentNotificationsFixture() {
         "activity_phase" to "waiting_for_input",
         "activity_path" to "/threads/env-1/thread-1",
         "activity_line_0" to "Input\tConfirm\tCurrentProjects",
+        "activity_progress_done" to "2",
+        "activity_progress_total" to "4",
         "input_payload" to yesNoPayload,
         "alert_id" to "alert-yn",
         "alert_group" to "env-1/thread-1",
@@ -935,6 +939,8 @@ class AgentNotificationsCompletionTest : AgentNotificationsFixture() {
         "activity_phase" to "waiting_for_input",
         "activity_path" to "/threads/env-1/thread-2",
         "activity_line_0" to "Input\tStrategy\tCurrentProjects",
+        "activity_progress_done" to "3",
+        "activity_progress_total" to "4",
         "input_payload" to longPayload,
         "alert_id" to "alert-long",
         "alert_group" to "env-1/thread-2",
@@ -948,6 +954,31 @@ class AgentNotificationsCompletionTest : AgentNotificationsFixture() {
     assertEquals(listOf("Quick popup"), longAlert.actions.map { it.title.toString() })
     val sheetIntent = shadowOf(longAlert.actions[0].actionIntent).savedIntent
     assertEquals(AgentQuickAnswerActivity::class.java.name, sheetIntent.component?.className)
+  }
+
+  @Test
+  fun questionWithoutLiveProgressReusesMainActivityNotification() {
+    val now = System.currentTimeMillis()
+    val yesNoPayload = """{"requestId":"req-inline","questions":[{"id":"q1","header":"Confirm","question":"Continue without steps?","options":[{"label":"Yes","description":"","value":"Yes"},{"label":"No","description":"","value":"No"}],"multiSelect":false,"allowCustomAnswer":false}]}"""
+    AgentNotifications.showcase(
+      context,
+      "t3code-preview",
+      mapOf(
+        "active" to "true",
+        "activity_phase" to "waiting_for_input",
+        "activity_path" to "/threads/env-1/thread-inline",
+        "activity_line_0" to "Input\tInline test\tCurrentProjects",
+        "input_payload" to yesNoPayload,
+        "alert_id" to "alert-inline",
+        "alert_group" to "env-1/thread-inline",
+        "alert_title" to "Inline test",
+        "alert_body" to "Continue without steps?",
+        "alert_path" to "/threads/env-1/thread-inline",
+        "updated_at" to now.toString()
+      )
+    )
+    // No separate alert notification is posted when there is no live progress bar.
+    assertTrue(manager.activeNotifications.none { it.tag?.startsWith("t3-agent-alert") == true })
   }
 
   @Test

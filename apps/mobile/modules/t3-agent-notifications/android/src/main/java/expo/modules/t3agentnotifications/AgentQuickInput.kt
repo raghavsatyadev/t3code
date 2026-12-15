@@ -284,7 +284,7 @@ object AgentQuickInput {
     AgentActionQueue.enqueue(context, kind, threadPath, payloadJson)
     val tag = intent.getStringExtra(EXTRA_NOTIFICATION_TAG)
     val notificationId = intent.getIntExtra(EXTRA_NOTIFICATION_ID, 0)
-    if (tag != null) {
+    if (tag != null && tag != AgentNotifications.ACTIVITY_TAG) {
       context.getSystemService(NotificationManager::class.java).cancel(tag, notificationId)
     }
   }

@@ -420,7 +420,7 @@ class AgentQuickAnswerActivity : Activity() {
       .put("answers", answers)
       .toString()
     AgentActionQueue.enqueue(this, "user_input", threadPath, payloadJson)
-    notificationTag?.let { tag ->
+    notificationTag?.takeIf { it != AgentNotifications.ACTIVITY_TAG }?.let { tag ->
       getSystemService(NotificationManager::class.java).cancel(tag, notificationId)
     }
     finish()

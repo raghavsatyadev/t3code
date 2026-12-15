@@ -28,10 +28,19 @@
         <category android:name="androidx.car.app.category.MESSAGING" />
       </intent-filter>
     </service>
+    <activity
+      android:name=".AgentQuickAnswerActivity"
+      android:exported="false"
+      android:excludeFromRecents="true"
+      android:launchMode="singleTop"
+      android:taskAffinity=""
+      android:theme="@style/T3QuickAnswerOverlayTheme"
+      android:windowSoftInputMode="adjustResize" />
     <receiver android:name=".AgentActivityDismissReceiver" android:exported="false" />
     <receiver android:name=".AgentActivityExpiryReceiver" android:exported="false" />
     <receiver android:name=".AgentAutoReplyReceiver" android:exported="false" />
     <receiver android:name=".AgentAutoReadReceiver" android:exported="false" />
+    <receiver android:name=".AgentQuickActionReceiver" android:exported="false" />
     <receiver android:name=".AgentMockTestReceiver" android:exported="true">
       <intent-filter>
         <action android:name="expo.modules.t3agentnotifications.MOCK_TEST" />

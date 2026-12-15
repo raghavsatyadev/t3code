@@ -112,7 +112,7 @@ object CarThreadStore {
       id = "$kind:$threadPath:$now",
       kind = kind,
       threadPath = threadPath,
-      text = text?.trim()?.take(1000),
+      text = text?.trim()?.take(4000),
       createdAt = now
     )
     val current = loadPendingActions(context).takeLast(MAX_PENDING_ACTIONS - 1) + event

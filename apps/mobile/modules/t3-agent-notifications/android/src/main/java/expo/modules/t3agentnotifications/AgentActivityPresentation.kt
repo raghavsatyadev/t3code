@@ -193,14 +193,37 @@ internal class ActivityPresentation(data: Map<String, String>, private val activ
     tint: Int?
   ): NotificationCompat.ProgressStyle? {
     val task = progress ?: return null
-    val accent = tint ?: ContextCompat.getColor(context, R.color.agent_activity_working)
-    val style = NotificationCompat.ProgressStyle()
-      .setStyledByProgress(true)
-      .setProgress(task.done.coerceIn(0, task.total))
-    val segments = task.segments.map { length ->
-      NotificationCompat.ProgressStyle.Segment(length).setColor(accent)
+    val doneColor = ContextCompat.getColor(context, R.color.agent_activity_done)
+    val liveColor = tint ?: ContextCompat.getColor(context, R.color.agent_activity_working)
+    val remainingColor = ContextCompat.getColor(context, R.color.agent_activity_waiting)
+    val hasDiscreteSteps = task.segments.size > 1 && task.segments.all { it == 1 }
+    if (!hasDiscreteSteps) {
+      val style = NotificationCompat.ProgressStyle()
+        .setStyledByProgress(true)
+        .setProgress(task.done.coerceIn(0, task.total))
+      val segments = task.segments.map { length ->
+        NotificationCompat.ProgressStyle.Segment(length).setColor(liveColor)
+      }
+      return style.setProgressSegments(segments)
     }
-    return style.setProgressSegments(segments)
+    // Scale each discrete step by 2 so the live/ongoing step renders half-filled
+    // between completed (green) and remaining (dim track) segments.
+    val stepCount = task.segments.size
+    val doneSteps = task.done.coerceIn(0, stepCount)
+    val hasLiveStep = active && doneSteps < stepCount
+    val scaledProgress = if (hasLiveStep) doneSteps * 2 + 1 else doneSteps * 2
+    val segments = List(stepCount) { index ->
+      val color = when {
+        index < doneSteps -> doneColor
+        index == doneSteps && hasLiveStep -> liveColor
+        else -> remainingColor
+      }
+      NotificationCompat.ProgressStyle.Segment(2).setColor(color)
+    }
+    return NotificationCompat.ProgressStyle()
+      .setStyledByProgress(true)
+      .setProgress(scaledProgress)
+      .setProgressSegments(segments)
   }
 
   private fun body(context: Context): CharSequence = when {

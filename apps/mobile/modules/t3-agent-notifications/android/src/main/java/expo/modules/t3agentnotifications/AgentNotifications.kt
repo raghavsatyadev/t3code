@@ -197,6 +197,7 @@ object AgentNotifications {
     val id = if (threadGroup != null) 0 else alertId.hashCode()
     val group = threadGroup ?: ALERT_TAG
     val threadPath = data["alert_path"]?.takeIf { it.startsWith("/threads/") }
+    val project = activityRows(data).firstOrNull()?.project.orEmpty()
     val builder = base(context, ALERT_CHANNEL)
       .setContentTitle(title).setContentText(body)
       .setAutoCancel(true)
@@ -204,21 +205,34 @@ object AgentNotifications {
       .setContentIntent(
         contentIntent(context, scheme, data["alert_path"], (threadGroup ?: alertId).hashCode()),
       )
-    if (threadGroup != null && threadPath != null) {
-      val timestamp = data["updated_at"]?.toLongOrNull() ?: System.currentTimeMillis()
-      AgentAutoMessaging.applyToAlert(
-        context = context,
-        builder = builder,
-        channelId = ALERT_CHANNEL,
-        tag = tag,
-        notificationId = id,
-        threadPath = threadPath,
-        title = title,
-        body = body,
-        timestamp = timestamp,
-      )
-    } else {
-      builder.setStyle(NotificationCompat.BigTextStyle().bigText(body))
+    val appliedQuickInput = threadPath != null && AgentQuickInput.applyToAlert(
+      context = context,
+      builder = builder,
+      tag = tag,
+      notificationId = id,
+      threadPath = threadPath,
+      title = title,
+      project = project,
+      body = body,
+      data = data,
+    )
+    if (!appliedQuickInput) {
+      if (threadGroup != null && threadPath != null) {
+        val timestamp = data["updated_at"]?.toLongOrNull() ?: System.currentTimeMillis()
+        AgentAutoMessaging.applyToAlert(
+          context = context,
+          builder = builder,
+          channelId = ALERT_CHANNEL,
+          tag = tag,
+          notificationId = id,
+          threadPath = threadPath,
+          title = title,
+          body = body,
+          timestamp = timestamp,
+        )
+      } else {
+        builder.setStyle(NotificationCompat.BigTextStyle().bigText(body))
+      }
     }
     manager(context).notify(tag, id, builder.build())
     postGroupSummary(context, scheme, group, data)
@@ -278,21 +292,29 @@ object AgentNotifications {
   @Synchronized
   fun showcase(context: Context, scheme: String, data: Map<String, String>) {
     channels(context)
+    val prefs = context.getSharedPreferences(STORE, Context.MODE_PRIVATE)
     val alertId = data["alert_id"]
     val active = data["active"] == "true"
+    val wasActive = prefs.getBoolean("lastActive", false)
+    val prevPath = prefs.getString("lastShowcasePath", null)
+    val curPath = data["activity_path"]
+    if (active && (!wasActive || (curPath != null && curPath != prevPath))) {
+      prefs.edit().putBoolean("dismissed", false).apply()
+    }
+    prefs.edit().putBoolean("lastActive", active).putString("lastShowcasePath", curPath).apply()
     val hasSteps = (data["activity_progress_total"]?.toIntOrNull() ?: 0) > 0
     val phase = data["activity_phase"]
     val needsUser = phase == "waiting_for_approval" || phase == "waiting_for_input"
     // Avoid stacking a duplicate Finished alert alongside a finished segmented
-    // ProgressStyle card for the same thread; keep separate MessagingStyle alerts
-    // for approval/input prompts or completions without segmented steps.
+    // ProgressStyle card for the same thread; keep separate alerts for
+    // approval/input prompts or completions without segmented steps.
     val postSeparateAlert = alertId != null && (needsUser || !hasSteps || active)
     if (postSeparateAlert) {
       postAlert(context, scheme, data, alertId!!)
     }
     val coveredByAlert = !active && !hasSteps && postSeparateAlert &&
       data["alert_path"] == data["activity_path"]
-    if (coveredByAlert) {
+    if (coveredByAlert || (prefs.getBoolean("dismissed", false) && !needsUser)) {
       cancelActivity(context)
       return
     }
@@ -395,9 +417,6 @@ object AgentNotifications {
       .setContentIntent(openThread)
       .setDeleteIntent(dismissIntent)
     presentation.applyTo(builder, context)
-    val action = presentation.action
-    if (action != null && openThread != null) builder.addAction(0, action, openThread)
-    if (ongoing) builder.addAction(0, "Dismiss", dismissIntent)
     return builder.build()
   }
 

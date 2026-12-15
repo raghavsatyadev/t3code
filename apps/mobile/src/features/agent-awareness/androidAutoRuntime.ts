@@ -8,7 +8,11 @@ import { uuidv4 } from "../../lib/uuid";
 import { appAtomRegistry } from "../../state/atom-registry";
 import { environmentProjects } from "../../state/projects";
 import { enqueueThreadOutboxMessage } from "../../state/thread-outbox";
-import { environmentThreadShells, environmentThreads } from "../../state/threads";
+import { environmentThreadDetails, environmentThreadShells, environmentThreads } from "../../state/threads";
+import {
+  dispatchQuickInputAction,
+  extractPendingNotificationRequest,
+} from "./androidQuickInputBridge";
 import {
   consumePendingAndroidAutoActions,
   showAndroidShowcaseAgentActivity,
@@ -212,8 +216,8 @@ export function installAndroidAutoRuntime(navigate: (href: string) => void): () 
       });
       return;
     }
-    if (event.kind === "approve" || event.kind === "deny") {
-      navigate(event.threadPath);
+    if (dispatchQuickInputAction(event, parsed, navigate)) {
+      return;
     }
   };
 
@@ -229,7 +233,9 @@ export function installAndroidAutoRuntime(navigate: (href: string) => void): () 
   let lastSummaries: ReadonlyArray<AndroidAutoThreadSummary> = [];
   let watchedHeroKey: string | null = null;
   let unsubscribeHeroDetail: (() => void) | null = null;
+  let unsubscribeHeroRequests: (() => void) | null = null;
   let lastActivitySignature = "";
+  let lastAlertedRequestId: string | null = null;
 
   const refreshHeroSteps = (
     envId: EnvironmentId,
@@ -256,6 +262,8 @@ export function installAndroidAutoRuntime(navigate: (href: string) => void): () 
     if (watchedHeroKey === heroPath) return;
     unsubscribeHeroDetail?.();
     unsubscribeHeroDetail = null;
+    unsubscribeHeroRequests?.();
+    unsubscribeHeroRequests = null;
     watchedHeroKey = heroPath;
     const parsed = parseThreadPath(heroPath);
     if (!parsed) return;
@@ -268,6 +276,16 @@ export function installAndroidAutoRuntime(navigate: (href: string) => void): () 
         }
       } catch (error) {
         console.warn("[android-auto] hero step sync failed", error);
+      }
+    });
+    const requestsAtom = environmentThreadDetails.pendingRequestsAtom(parsed);
+    unsubscribeHeroRequests = appAtomRegistry.subscribe(requestsAtom, () => {
+      try {
+        if (lastSummaries.length > 0) {
+          mirrorLocalNotification(lastSummaries);
+        }
+      } catch (error) {
+        console.warn("[android-auto] hero pending request sync failed", error);
       }
     });
   };
@@ -317,6 +335,12 @@ export function installAndroidAutoRuntime(navigate: (href: string) => void): () 
         )
       : null;
 
+    const pendingRequest = parsedHero
+      ? extractPendingNotificationRequest(parsedHero.environmentId, parsedHero.threadId)
+      : null;
+    const newInteractiveRequest =
+      pendingRequest !== null && pendingRequest.requestId !== lastAlertedRequestId;
+
     const attentionCount = activeThreads.filter(
       (t) => t.phase === "waiting_for_approval" || t.phase === "waiting_for_input",
     ).length;
@@ -328,6 +352,7 @@ export function installAndroidAutoRuntime(navigate: (href: string) => void): () 
       hero.title,
       String(activeThreads.length),
       heroSteps ? `${heroSteps.done}/${heroSteps.total}:${heroSteps.detail}` : "",
+      pendingRequest ? `${pendingRequest.kind}:${pendingRequest.requestId}` : "",
       newlySettled ? `${newlySettled.path}:${newlySettled.phase}` : "",
     ].join("|");
     if (signature === lastActivitySignature) return;
@@ -345,11 +370,25 @@ export function installAndroidAutoRuntime(navigate: (href: string) => void): () 
       payload.activity_progress_done = String(heroSteps.done);
       payload.activity_progress_total = String(heroSteps.total);
       payload.activity_detail = heroSteps.detail;
+    } else if (pendingRequest) {
+      payload.activity_detail = pendingRequest.detail;
+    }
+    if (pendingRequest?.kind === "approval") {
+      payload.request_id = pendingRequest.requestId;
+    } else if (pendingRequest?.kind === "user_input") {
+      payload.input_payload = pendingRequest.inputPayloadJson;
     }
     visibleRows.forEach((row, index) => {
       payload[`activity_line_${index}`] = `${row.status}\t${row.title}\t${row.project}`;
     });
-    if (newlySettled) {
+    if (newInteractiveRequest && pendingRequest) {
+      lastAlertedRequestId = pendingRequest.requestId;
+      payload.alert_id = `local:${hero.path}:${pendingRequest.kind}:${pendingRequest.requestId}`;
+      payload.alert_group = hero.path.replace(/^\/threads\//, "");
+      payload.alert_title = hero.title;
+      payload.alert_body = pendingRequest.detail;
+      payload.alert_path = hero.path;
+    } else if (newlySettled) {
       payload.alert_id = `local:${newlySettled.path}:${newlySettled.phase}:${Date.now()}`;
       payload.alert_group = newlySettled.path.replace(/^\/threads\//, "");
       payload.alert_title = newlySettled.title;
@@ -409,6 +448,7 @@ export function installAndroidAutoRuntime(navigate: (href: string) => void): () 
   return () => {
     unsubscribeThreads();
     unsubscribeHeroDetail?.();
+    unsubscribeHeroRequests?.();
     unsubscribeActions();
     appStateSub.remove();
   };

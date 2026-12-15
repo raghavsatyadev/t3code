@@ -6,7 +6,7 @@ import { uuidv4 } from "../../lib/uuid";
 import { appAtomRegistry } from "../../state/atom-registry";
 import { environmentShell } from "../../state/shell";
 import { enqueueThreadOutboxMessage } from "../../state/thread-outbox";
-import { steadyNavigationThreadShellsAtom } from "../../state/threads";
+import { environmentThreadShells } from "../../state/threads";
 import {
   consumePendingAndroidAutoActions,
   showAndroidShowcaseAgentActivity,
@@ -193,40 +193,73 @@ export function installAndroidAutoRuntime(navigate: (href: string) => void): () 
 
   const buildProjectNameMap = (): Map<string, string> => {
     const map = new Map<string, string>();
-    const shellState = appAtomRegistry.get(environmentShell.stateValueAtom) as
-      | ReadonlyMap<string, { readonly projects?: ReadonlyArray<{ readonly id: string; readonly name: string }> }>
-      | undefined;
-    if (shellState && typeof shellState.forEach === "function") {
-      shellState.forEach((envState, envId) => {
-        for (const project of envState?.projects ?? []) {
-          map.set(`${envId}:${project.id}`, project.name);
-        }
-      });
+    try {
+      const shellState = appAtomRegistry.get(environmentShell.stateValueAtom) as
+        | ReadonlyMap<string, { readonly projects?: unknown }>
+        | undefined;
+      if (shellState && typeof shellState.forEach === "function") {
+        shellState.forEach((envState, envId) => {
+          const projects = envState?.projects;
+          const items: ReadonlyArray<unknown> = Array.isArray(projects)
+            ? projects
+            : projects instanceof Map
+              ? Array.from(projects.values())
+              : projects && typeof projects === "object"
+                ? Object.values(projects as Record<string, unknown>)
+                : [];
+          for (const project of items) {
+            if (
+              project &&
+              typeof project === "object" &&
+              typeof (project as { id?: unknown }).id === "string" &&
+              typeof (project as { name?: unknown }).name === "string"
+            ) {
+              const p = project as { id: string; name: string };
+              map.set(`${envId}:${p.id}`, p.name);
+            }
+          }
+        });
+      }
+    } catch (error) {
+      console.warn("[android-auto] project lookup failed", error);
     }
     return map;
   };
 
   const pushThreads = (rawThreads: ReadonlyArray<EnvironmentThreadShell>): void => {
-    const projectNames = buildProjectNameMap();
-    const summaries = rawThreads.slice(0, 12).map((thread) => summarizeThread(thread, projectNames));
-    syncAndroidAutoThreads(summaries);
-    mirrorLocalNotification(summaries);
+    try {
+      const projectNames = buildProjectNameMap();
+      const summaries = rawThreads.slice(0, 12).map((thread) => summarizeThread(thread, projectNames));
+      syncAndroidAutoThreads(summaries);
+      mirrorLocalNotification(summaries);
+    } catch (error) {
+      console.warn("[android-auto] thread sync failed", error);
+    }
   };
 
   const unsubscribeThreads = appAtomRegistry.subscribe(
-    steadyNavigationThreadShellsAtom,
+    environmentThreadShells.liveNavigationThreadShellsAtom,
     (threads) => {
       if (Array.isArray(threads)) {
         pushThreads(threads);
       }
     },
-    { immediate: true },
   );
   const unsubscribeActions = subscribeAndroidAutoActions(handleAction);
   const appStateSub = AppState.addEventListener("change", (state) => {
     if (state === "active") drainPending();
   });
-  drainPending();
+  queueMicrotask(() => {
+    drainPending();
+    try {
+      const initial = appAtomRegistry.get(environmentThreadShells.liveNavigationThreadShellsAtom);
+      if (Array.isArray(initial) && initial.length > 0) {
+        pushThreads(initial);
+      }
+    } catch (error) {
+      console.warn("[android-auto] initial sync failed", error);
+    }
+  });
 
   return () => {
     unsubscribeThreads();

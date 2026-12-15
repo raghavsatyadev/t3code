@@ -1029,6 +1029,33 @@ class AgentNotificationsCompletionTest : AgentNotificationsFixture() {
   }
 
   @Test
+  fun recommendedOptionIsPlacedFirstInDirectButtons() {
+    val now = System.currentTimeMillis()
+    val payload = """{"requestId":"req-rec","questions":[{"id":"q1","header":"Action","question":"How should we proceed?","options":[{"label":"Skip","description":"","value":"Skip"},{"label":"Run now (Recommended)","description":"","value":"Run now (Recommended)"}],"multiSelect":false,"allowCustomAnswer":false}]}"""
+    AgentNotifications.showcase(
+      context,
+      "t3code-preview",
+      mapOf(
+        "active" to "true",
+        "activity_phase" to "waiting_for_input",
+        "activity_path" to "/threads/env-1/thread-rec",
+        "activity_line_0" to "Input\tDeploy\tCurrentProjects",
+        "activity_progress_done" to "1",
+        "activity_progress_total" to "2",
+        "input_payload" to payload,
+        "alert_id" to "alert-rec",
+        "alert_group" to "env-1/thread-rec",
+        "alert_title" to "Deploy",
+        "alert_body" to "How should we proceed?",
+        "alert_path" to "/threads/env-1/thread-rec",
+        "updated_at" to now.toString()
+      )
+    )
+    val alert = manager.activeNotifications.first { it.tag == "t3-agent-alert-thread:env-1/thread-rec" }.notification
+    assertEquals(listOf("Run now", "Skip"), alert.actions.map { it.title.toString() })
+  }
+
+  @Test
   fun multipleActiveThreadsPostPerThreadGroupedCardsWithSummary() {
     val now = System.currentTimeMillis()
     val threadsJson = """[

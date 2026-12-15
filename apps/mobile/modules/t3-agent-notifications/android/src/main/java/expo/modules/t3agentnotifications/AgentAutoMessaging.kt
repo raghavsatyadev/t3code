@@ -5,10 +5,13 @@ import android.app.PendingIntent
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.graphics.Bitmap
+import android.graphics.Canvas
 import android.os.Build
 import androidx.core.app.NotificationCompat
 import androidx.core.app.Person
 import androidx.core.app.RemoteInput
+import androidx.core.graphics.drawable.IconCompat
 
 class AgentAutoReplyReceiver : BroadcastReceiver() {
   override fun onReceive(context: Context, intent: Intent) {
@@ -46,7 +49,11 @@ object AgentAutoMessaging {
     timestamp: Long
   ) {
     val user = Person.Builder().setName("You").build()
-    val agent = Person.Builder().setName(title.ifBlank { "T3 Code" }).build()
+    val agentIcon = appAvatarIcon(context)
+    val agent = Person.Builder()
+      .setName(title.ifBlank { "T3 Code" })
+      .apply { if (agentIcon != null) setIcon(agentIcon) }
+      .build()
     val style = NotificationCompat.MessagingStyle(user)
       .addMessage(body, timestamp, agent)
     builder.setStyle(style)
@@ -134,5 +141,21 @@ object AgentAutoMessaging {
     val tag = intent.getStringExtra(EXTRA_NOTIFICATION_TAG) ?: return
     val notificationId = intent.getIntExtra(EXTRA_NOTIFICATION_ID, 0)
     context.getSystemService(NotificationManager::class.java).cancel(tag, notificationId)
+  }
+
+  private fun appAvatarIcon(context: Context): IconCompat? = try {
+    val drawable = context.packageManager.getApplicationIcon(context.applicationInfo)
+    val size = 96
+    val bitmap = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
+    val canvas = Canvas(bitmap)
+    drawable.setBounds(0, 0, size, size)
+    drawable.draw(canvas)
+    IconCompat.createWithBitmap(bitmap)
+  } catch (_: Exception) {
+    try {
+      IconCompat.createWithResource(context, R.drawable.agent_activity_mark)
+    } catch (_: Exception) {
+      null
+    }
   }
 }

@@ -996,4 +996,51 @@ class AgentNotificationsCompletionTest : AgentNotificationsFixture() {
     val sheetIntent = shadowOf(longAlert.actions[0].actionIntent).savedIntent
     assertEquals(AgentQuickAnswerActivity::class.java.name, sheetIntent.component?.className)
   }
+
+  @Test
+  fun multipleActiveThreadsPostPerThreadGroupedCardsWithSummary() {
+    val now = System.currentTimeMillis()
+    val threadsJson = """[
+      {"path":"/threads/env-1/t1","title":"Workspace check","project":"CurrentProjects","status":"Input","phase":"waiting_for_input","detail":"Step 4/6 · Confirm","progressDone":3,"progressTotal":6},
+      {"path":"/threads/env-1/t2","title":"Android Auto Support","project":"CurrentProjects","status":"Working","phase":"running","detail":"Building APK","progressDone":null,"progressTotal":null}
+    ]"""
+    AgentNotifications.showcase(
+      context,
+      "t3code-preview",
+      mapOf(
+        "active" to "true",
+        "activity_phase" to "waiting_for_input",
+        "activity_active_count" to "2",
+        "activity_path" to "/threads/env-1/t1",
+        "activity_line_0" to "Input\tWorkspace check\tCurrentProjects",
+        "activity_line_1" to "Working\tAndroid Auto Support\tCurrentProjects",
+        "activity_threads" to threadsJson,
+        "updated_at" to now.toString()
+      )
+    )
+    val secondary = manager.activeNotifications
+      .first { it.tag == "t3-agent-activity-thread:/threads/env-1/t2" }.notification
+    val summary = manager.activeNotifications
+      .first { it.tag == "t3-agent-activity-summary" }.notification
+    assertEquals("Android Auto Support", secondary.extras.getCharSequence(Notification.EXTRA_TITLE).toString())
+    assertEquals(AgentActivityGrouping.ACTIVITY_GROUP, secondary.group)
+    assertEquals(AgentActivityGrouping.ACTIVITY_GROUP, summary.group)
+    assertTrue(summary.flags and Notification.FLAG_GROUP_SUMMARY != 0)
+
+    // Dropping back to 1 thread cancels secondary and summary cleanly.
+    AgentNotifications.showcase(
+      context,
+      "t3code-preview",
+      mapOf(
+        "active" to "true",
+        "activity_phase" to "running",
+        "activity_active_count" to "1",
+        "activity_path" to "/threads/env-1/t2",
+        "activity_line_0" to "Working\tAndroid Auto Support\tCurrentProjects",
+        "updated_at" to (now + 1000).toString()
+      )
+    )
+    assertTrue(manager.activeNotifications.none { it.tag == "t3-agent-activity-summary" })
+    assertTrue(manager.activeNotifications.none { it.tag?.startsWith("t3-agent-activity-thread:") == true })
+  }
 }

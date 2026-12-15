@@ -90,12 +90,13 @@ object AgentQuickInput {
               add(QuickInputOption(label = label, description = description, value = value))
             }
           }
+          val orderedOptions = options.sortedBy { if (isRecommendedOption(it)) 0 else 1 }
           add(
             QuickInputQuestion(
               id = id,
               header = header,
               question = question,
-              options = options,
+              options = orderedOptions,
               multiSelect = multiSelect,
               allowCustomAnswer = allowCustom
             )
@@ -108,6 +109,15 @@ object AgentQuickInput {
     }
   }
 
+  private val RECOMMENDED_TAG_REGEX = Regex("""\s*\(recommended\)\s*""", RegexOption.IGNORE_CASE)
+
+  internal fun isRecommendedOption(opt: QuickInputOption): Boolean =
+    RECOMMENDED_TAG_REGEX.containsMatchIn(opt.label) ||
+      RECOMMENDED_TAG_REGEX.containsMatchIn(opt.description)
+
+  internal fun inlineButtonLabel(opt: QuickInputOption): String =
+    RECOMMENDED_TAG_REGEX.replace(opt.label, " ").trim().ifEmpty { opt.label }
+
   /**
    * True only when the full question and all options fit cleanly inside a standard
    * notification without clipping descriptions or long labels.
@@ -119,7 +129,7 @@ object AgentQuickInput {
     if (q.options.size !in 2..3) return false
     if (q.question.length > MAX_INLINE_QUESTION_CHARS) return false
     return q.options.all { opt ->
-      opt.label.length <= MAX_INLINE_OPTION_CHARS &&
+      inlineButtonLabel(opt).length <= MAX_INLINE_OPTION_CHARS &&
         (opt.description.isBlank() || opt.description.equals(opt.label, ignoreCase = true))
     }
   }
@@ -188,7 +198,7 @@ object AgentQuickInput {
           builder.addAction(
             buildBroadcastAction(
               context = context,
-              label = option.label,
+              label = inlineButtonLabel(option),
               kind = "user_input",
               threadPath = threadPath,
               requestId = payload.requestId,

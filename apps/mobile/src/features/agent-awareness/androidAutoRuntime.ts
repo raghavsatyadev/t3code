@@ -1,6 +1,7 @@
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
 import { CommandId, EnvironmentId, MessageId, ThreadId } from "@t3tools/contracts";
 import * as Option from "effect/Option";
+import { AsyncResult } from "effect/reactivity";
 import { AppState, Platform } from "react-native";
 
 import { uuidv4 } from "../../lib/uuid";
@@ -38,10 +39,14 @@ function resolveProjectName(thread: EnvironmentThreadShell): string {
         environmentId: thread.environmentId,
         projectId: thread.projectId,
       }),
-    );
-    if (project && typeof project.name === "string" && project.name.trim().length > 0) {
-      return project.name.trim();
-    }
+    ) as { readonly title?: unknown; readonly name?: unknown } | null | undefined;
+    const raw =
+      typeof project?.title === "string" && project.title.trim().length > 0
+        ? project.title.trim()
+        : typeof project?.name === "string" && project.name.trim().length > 0
+          ? project.name.trim()
+          : null;
+    if (raw) return raw;
   } catch {
     // Fall back to branch or default label.
   }
@@ -112,11 +117,15 @@ interface PlanLike {
 }
 
 function extractTodoStepProgress(
-  detailState: unknown,
+  detailResult: unknown,
   latestUserMessageAt: string | null,
 ): StepProgressSnapshot | null {
-  if (!detailState || typeof detailState !== "object") return null;
-  const rawData = (detailState as { readonly data?: Option.Option<unknown> }).data;
+  if (!detailResult || typeof detailResult !== "object") return null;
+  const unwrapped = AsyncResult.isAsyncResult(detailResult)
+    ? AsyncResult.getOrNull(detailResult)
+    : detailResult;
+  if (!unwrapped || typeof unwrapped !== "object") return null;
+  const rawData = (unwrapped as { readonly data?: Option.Option<unknown> }).data;
   const projection = (
     rawData && Option.isOption(rawData) ? Option.getOrNull(rawData) : null
   ) as {

@@ -8,8 +8,32 @@ import expo.modules.kotlin.modules.Module
 import expo.modules.kotlin.modules.ModuleDefinition
 
 class T3AgentNotificationsModule : Module() {
+  private var unsubscribeAutoActions: (() -> Unit)? = null
+
   override fun definition() = ModuleDefinition {
     Name("T3AgentNotifications")
+
+    Events("onAutoAction")
+
+    OnCreate {
+      unsubscribeAutoActions = CarThreadStore.addActionListener { event ->
+        sendEvent(
+          "onAutoAction",
+          mapOf(
+            "id" to event.id,
+            "kind" to event.kind,
+            "threadPath" to event.threadPath,
+            "text" to event.text,
+            "createdAt" to event.createdAt
+          )
+        )
+      }
+    }
+
+    OnDestroy {
+      unsubscribeAutoActions?.invoke()
+      unsubscribeAutoActions = null
+    }
 
     Function("configure") {
         deviceId: String,
@@ -32,6 +56,23 @@ class T3AgentNotificationsModule : Module() {
 
     Function("setThreadOnScreen") { path: String? ->
       AgentNotifications.setThreadOnScreen(path)
+    }
+
+    Function("syncAutoThreads") { threadsJson: String ->
+      appContext.reactContext?.let { CarThreadStore.replaceFromJson(it, threadsJson) }
+    }
+
+    Function("consumePendingAutoActions") {
+      val context = appContext.reactContext ?: return@Function emptyList<Map<String, Any?>>()
+      CarThreadStore.consumePendingActions(context).map { event ->
+        mapOf(
+          "id" to event.id,
+          "kind" to event.kind,
+          "threadPath" to event.threadPath,
+          "text" to event.text,
+          "createdAt" to event.createdAt
+        )
+      }
     }
 
     Function("openLiveUpdateSettings") {

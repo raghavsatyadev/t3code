@@ -383,7 +383,7 @@ class AgentNotificationsTest : AgentNotificationsFixture() {
   }
 
   @Test
-  fun aSingleThreadUsesItsTitleAndNeverShowsAProgressBar() {
+  fun aSingleThreadUsesSubTextAndProgressStyleOnAndroid16() {
     lifecycle.currentState = Lifecycle.State.RESUMED
     val data = update("work", true) + mapOf(
       "activity_line_0" to "Working	Update dashboard	Project",
@@ -396,12 +396,18 @@ class AgentNotificationsTest : AgentNotificationsFixture() {
       working.extras.getCharSequence(Notification.EXTRA_TITLE).toString()
     )
     assertEquals(
-      "Working Project",
-      working.extras.getCharSequence(Notification.EXTRA_BIG_TEXT).toString()
+      "Working",
+      working.extras.getCharSequence(Notification.EXTRA_TEXT).toString()
     )
-    assertEquals(null, working.extras.getString(Notification.EXTRA_SUB_TEXT))
+    assertEquals("Project", working.extras.getString(Notification.EXTRA_SUB_TEXT))
     assertEquals("Working", working.extras.getString(NotificationCompat.EXTRA_SHORT_CRITICAL_TEXT))
     assertFalse(working.extras.getBoolean(Notification.EXTRA_SHOW_CHRONOMETER))
+    val expectedTemplate = if (Build.VERSION.SDK_INT >= 36) {
+      "android.app.Notification\$ProgressStyle"
+    } else {
+      "android.app.Notification\$BigTextStyle"
+    }
+    assertEquals(expectedTemplate, working.extras.getString(Notification.EXTRA_TEMPLATE))
     for (phase in listOf(
       "waiting_for_approval",
       "waiting_for_input",
@@ -419,10 +425,7 @@ class AgentNotificationsTest : AgentNotificationsFixture() {
         )
       )
       val card = manager.activeNotifications.single().notification
-      assertEquals(
-        "android.app.Notification\$BigTextStyle",
-        card.extras.getString(Notification.EXTRA_TEMPLATE)
-      )
+      assertEquals(expectedTemplate, card.extras.getString(Notification.EXTRA_TEMPLATE))
       assertEquals(
         active || Build.VERSION.SDK_INT >= 36,
         NotificationCompat.isRequestPromotedOngoing(card)
@@ -441,6 +444,82 @@ class AgentNotificationsTest : AgentNotificationsFixture() {
         assertEquals(if (Build.VERSION.SDK_INT >= 36) 1 else 0, card.actions?.size ?: 0)
       }
     }
+  }
+
+  @Test
+  fun singleThreadDetailAndTaskSegmentsRenderCleanly() {
+    lifecycle.currentState = Lifecycle.State.RESUMED
+    AgentNotifications.receive(
+      context,
+      update("tasks", true) + mapOf(
+        "activity_line_0" to "Working	Refactor parser	CurrentProjects",
+        "activity_phase" to "running",
+        "activity_detail" to "Running unit tests (2/4)",
+        "activity_progress_done" to "2",
+        "activity_progress_total" to "4",
+      )
+    )
+    val card = manager.activeNotifications.single().notification
+    assertEquals("Refactor parser", card.extras.getCharSequence(Notification.EXTRA_TITLE).toString())
+    assertEquals("CurrentProjects", card.extras.getString(Notification.EXTRA_SUB_TEXT))
+    assertEquals(
+      "Working · Running unit tests (2/4)",
+      card.extras.getCharSequence(Notification.EXTRA_TEXT).toString()
+    )
+    if (Build.VERSION.SDK_INT >= 36) {
+      assertEquals(
+        "android.app.Notification\$ProgressStyle",
+        card.extras.getString(Notification.EXTRA_TEMPLATE)
+      )
+      assertEquals(2, card.extras.getInt(NotificationCompat.EXTRA_PROGRESS))
+    }
+  }
+
+  @Test
+  fun singleThreadAlertIncludesAndroidAutoMessagingActionsAndSyncsCarStore() {
+    AgentNotifications.receive(
+      context,
+      update("auto-alert", false) + mapOf(
+        "activity_line_0" to "Done	Fix build	CurrentProjects",
+        "activity_phase" to "completed",
+      )
+    )
+    val alert = manager.activeNotifications.single { it.tag.startsWith("t3-agent-alert") }
+    assertEquals(
+      "android.app.Notification\$MessagingStyle",
+      alert.notification.extras.getString(Notification.EXTRA_TEMPLATE)
+    )
+    val actionTitles = alert.notification.actions.map { it.title.toString() }
+    assertEquals(listOf("Reply", "Mark as read"), actionTitles)
+    assertEquals(
+      AgentAutoMessaging.EXTRA_VOICE_REPLY,
+      alert.notification.actions[0].remoteInputs?.single()?.resultKey
+    )
+
+    val threads = CarThreadStore.loadThreads(context)
+    assertEquals(1, threads.size)
+    assertEquals("/threads/environment/thread", threads.single().path)
+
+    val replyIntent = shadowOf(alert.notification.actions[0].actionIntent).savedIntent
+    val results = android.os.Bundle().apply {
+      putCharSequence(AgentAutoMessaging.EXTRA_VOICE_REPLY, "Ship it")
+    }
+    androidx.core.app.RemoteInput.addResultsToIntent(
+      arrayOf(
+        androidx.core.app.RemoteInput.Builder(AgentAutoMessaging.EXTRA_VOICE_REPLY).build()
+      ),
+      replyIntent,
+      results
+    )
+    AgentAutoReplyReceiver().onReceive(context, replyIntent)
+    val pending = CarThreadStore.consumePendingActions(context)
+    assertEquals(1, pending.size)
+    assertEquals("reply", pending.single().kind)
+    assertEquals("Ship it", pending.single().text)
+
+    val readIntent = shadowOf(alert.notification.actions[1].actionIntent).savedIntent
+    AgentAutoReadReceiver().onReceive(context, readIntent)
+    assertTrue(manager.activeNotifications.none { it.tag.startsWith("t3-agent-alert") })
   }
 
   @Test
@@ -714,8 +793,12 @@ class AgentNotificationChannelsTest {
       completedCard.notification.extras.getString(Notification.EXTRA_TITLE)
     )
     assertEquals(
-      "Done Test project",
+      "Finished",
       completedCard.notification.extras.getCharSequence(Notification.EXTRA_TEXT).toString()
+    )
+    assertEquals(
+      "Test project",
+      completedCard.notification.extras.getString(Notification.EXTRA_SUB_TEXT)
     )
     val promoted = Build.VERSION.SDK_INT >= 36
     assertEquals(promoted, NotificationCompat.isRequestPromotedOngoing(completedCard.notification))

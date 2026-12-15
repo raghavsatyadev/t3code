@@ -22,8 +22,10 @@ dependencies {
   implementation 'com.google.firebase:firebase-messaging:25.0.1'
   implementation 'androidx.core:core:1.17.0'
   implementation 'androidx.lifecycle:lifecycle-process:2.9.3'
+  implementation 'androidx.car.app:app:1.7.0'
   testImplementation 'junit:junit:4.13.2'
   testImplementation 'org.robolectric:robolectric:4.16.1'
+  testImplementation 'androidx.car.app:app-testing:1.7.0'
 }
 
 // Expo compiles modules with Java 17; Robolectric's Android 16 runtime needs 21.

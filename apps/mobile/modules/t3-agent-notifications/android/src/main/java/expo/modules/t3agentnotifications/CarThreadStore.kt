@@ -12,7 +12,9 @@ data class CarThreadSummary(
   val status: String,
   val phase: String,
   val detail: String,
-  val updatedAt: Long
+  val updatedAt: Long,
+  val requestId: String? = null,
+  val inputPayload: String? = null
 )
 
 data class AutoActionEvent(
@@ -70,7 +72,9 @@ object CarThreadStore {
         status = hero.status,
         phase = phase,
         detail = detail.ifBlank { hero.status },
-        updatedAt = updatedAt
+        updatedAt = updatedAt,
+        requestId = data[AgentQuickInput.KEY_REQUEST_ID]?.takeIf { it.isNotBlank() },
+        inputPayload = data[AgentQuickInput.KEY_INPUT_PAYLOAD]?.takeIf { it.isNotBlank() }
       )
     }
     val alertPath = data["alert_path"]?.takeIf { it.startsWith("/threads/") }
@@ -85,7 +89,9 @@ object CarThreadStore {
         status = prev?.status?.ifBlank { "Update" } ?: "Update",
         phase = prev?.phase.orEmpty(),
         detail = alertBody.take(240),
-        updatedAt = updatedAt
+        updatedAt = updatedAt,
+        requestId = data[AgentQuickInput.KEY_REQUEST_ID]?.takeIf { it.isNotBlank() } ?: prev?.requestId,
+        inputPayload = data[AgentQuickInput.KEY_INPUT_PAYLOAD]?.takeIf { it.isNotBlank() } ?: prev?.inputPayload
       )
     }
     val sorted = existing.values.sortedByDescending { it.updatedAt }.take(MAX_THREADS)
@@ -155,6 +161,8 @@ object CarThreadStore {
           .put("phase", thread.phase)
           .put("detail", thread.detail)
           .put("updatedAt", thread.updatedAt)
+          .put("requestId", thread.requestId ?: JSONObject.NULL)
+          .put("inputPayload", thread.inputPayload ?: JSONObject.NULL)
       )
     }
     context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
@@ -176,7 +184,9 @@ object CarThreadStore {
             status = obj.optString("status").trim().take(40),
             phase = obj.optString("phase").trim().take(40),
             detail = obj.optString("detail").trim().take(240),
-            updatedAt = obj.optLong("updatedAt", 0L)
+            updatedAt = obj.optLong("updatedAt", 0L),
+            requestId = if (obj.isNull("requestId")) null else obj.optString("requestId").takeIf { it.isNotBlank() },
+            inputPayload = if (obj.isNull("inputPayload")) null else obj.optString("inputPayload").takeIf { it.isNotBlank() }
           )
         )
       }

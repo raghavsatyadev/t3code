@@ -10,6 +10,8 @@ export interface AndroidAutoThreadSummary {
   phase: string;
   detail: string;
   updatedAt: number;
+  requestId?: string | null;
+  inputPayload?: string | null;
 }
 
 export interface AndroidAgentActionEvent {

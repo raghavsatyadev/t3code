@@ -5,7 +5,7 @@ import { AppState, Platform } from "react-native";
 import { uuidv4 } from "../../lib/uuid";
 import { appAtomRegistry } from "../../state/atom-registry";
 import { enqueueThreadOutboxMessage } from "../../state/thread-outbox";
-import { environmentThreadShells } from "../../state/threads";
+import { environmentThreadShells, environmentThreads } from "../../state/threads";
 import {
   consumePendingAndroidAutoActions,
   showAndroidShowcaseAgentActivity,
@@ -73,6 +73,76 @@ function summarizeThread(thread: EnvironmentThreadShell): AndroidAutoThreadSumma
   };
 }
 
+interface StepProgressSnapshot {
+  readonly done: number;
+  readonly total: number;
+  readonly detail: string;
+  readonly latestUserMessageAt: string | null;
+}
+
+interface PlanStepLike {
+  readonly status?: string;
+  readonly text?: string;
+}
+
+interface PlanLike {
+  readonly kind?: string;
+  readonly status?: string;
+  readonly runId?: string | null;
+  readonly steps?: ReadonlyArray<PlanStepLike>;
+}
+
+function extractTodoStepProgress(
+  detailState: unknown,
+  latestUserMessageAt: string | null,
+): StepProgressSnapshot | null {
+  if (!detailState || typeof detailState !== "object") return null;
+  const projection = (
+    detailState as {
+      readonly thread?: {
+        readonly projection?: {
+          readonly plans?: ReadonlyArray<PlanLike>;
+          readonly runs?: ReadonlyArray<{ readonly id?: string; readonly ordinal?: number }>;
+        };
+      };
+    }
+  ).thread?.projection;
+  const plans = projection?.plans;
+  if (!Array.isArray(plans) || plans.length === 0) return null;
+
+  const runOrdinals = new Map<string, number>();
+  for (const run of projection?.runs ?? []) {
+    if (typeof run?.id === "string" && typeof run?.ordinal === "number") {
+      runOrdinals.set(run.id, run.ordinal);
+    }
+  }
+
+  let latest: PlanLike | null = null;
+  let latestOrdinal = -1;
+  for (const plan of plans) {
+    if (plan?.kind !== "todo_list" || plan?.status === "superseded") continue;
+    const steps = plan.steps;
+    if (!Array.isArray(steps) || steps.length === 0) continue;
+    const ordinal = typeof plan.runId === "string" ? (runOrdinals.get(plan.runId) ?? 0) : 0;
+    if (latest === null || ordinal >= latestOrdinal) {
+      latest = plan;
+      latestOrdinal = ordinal;
+    }
+  }
+  if (!latest?.steps || latest.steps.length === 0) return null;
+
+  const total = latest.steps.length;
+  const done = latest.steps.filter((s) => s?.status === "completed").length;
+  const activeStep =
+    latest.steps.find((s) => s?.status === "running") ??
+    latest.steps.find((s) => s?.status === "pending");
+  const activeText = typeof activeStep?.text === "string" ? activeStep.text.trim() : "";
+  const detail = activeText
+    ? `Step ${Math.min(done + 1, total)}/${total} · ${activeText}`
+    : `All ${done}/${total} steps done`;
+  return { done, total, detail, latestUserMessageAt };
+}
+
 function phasePriority(phase: string): number {
   switch (phase) {
     case "waiting_for_approval":
@@ -128,7 +198,53 @@ export function installAndroidAutoRuntime(navigate: (href: string) => void): () 
   };
 
   const previousPhaseByPath = new Map<string, string>();
+  const retainedStepsByPath = new Map<string, StepProgressSnapshot>();
+  const latestUserMessageByPath = new Map<string, string | null>();
+  let lastSummaries: ReadonlyArray<AndroidAutoThreadSummary> = [];
+  let watchedHeroKey: string | null = null;
+  let unsubscribeHeroDetail: (() => void) | null = null;
   let lastActivitySignature = "";
+
+  const refreshHeroSteps = (
+    envId: EnvironmentId,
+    threadId: ThreadId,
+    path: string,
+    detailState: unknown,
+  ): StepProgressSnapshot | null => {
+    const userMsgAt = latestUserMessageByPath.get(path) ?? null;
+    const live = extractTodoStepProgress(detailState, userMsgAt);
+    if (live) {
+      retainedStepsByPath.set(path, live);
+      return live;
+    }
+    const retained = retainedStepsByPath.get(path) ?? null;
+    // Retain steps across pauses and completion until a new prompt arrives.
+    if (retained && retained.latestUserMessageAt !== userMsgAt) {
+      retainedStepsByPath.delete(path);
+      return null;
+    }
+    return retained;
+  };
+
+  const ensureHeroDetailSubscription = (heroPath: string): void => {
+    if (watchedHeroKey === heroPath) return;
+    unsubscribeHeroDetail?.();
+    unsubscribeHeroDetail = null;
+    watchedHeroKey = heroPath;
+    const parsed = parseThreadPath(heroPath);
+    if (!parsed) return;
+    const detailAtom = environmentThreads.stateAtom(parsed.environmentId, parsed.threadId);
+    unsubscribeHeroDetail = appAtomRegistry.subscribe(detailAtom, (detailState) => {
+      try {
+        refreshHeroSteps(parsed.environmentId, parsed.threadId, heroPath, detailState);
+        if (lastSummaries.length > 0) {
+          mirrorLocalNotification(lastSummaries);
+        }
+      } catch (error) {
+        console.warn("[android-auto] hero step sync failed", error);
+      }
+    });
+  };
 
   const mirrorLocalNotification = (summaries: ReadonlyArray<AndroidAutoThreadSummary>): void => {
     const activeThreads = summaries.filter(
@@ -150,10 +266,31 @@ export function installAndroidAutoRuntime(navigate: (href: string) => void): () 
     for (const t of summaries) {
       previousPhaseByPath.set(t.path, t.phase);
     }
-    const visibleRows = activeThreads.length > 0 ? activeThreads.slice(0, 5) : newlySettled ? [newlySettled] : [];
+    const retainedHero = summaries.find((t) => retainedStepsByPath.has(t.path));
+    const visibleRows =
+      activeThreads.length > 0
+        ? activeThreads.slice(0, 5)
+        : newlySettled
+          ? [newlySettled]
+          : retainedHero
+            ? [retainedHero]
+            : [];
     if (visibleRows.length === 0) return;
 
     const hero = visibleRows[0]!;
+    ensureHeroDetailSubscription(hero.path);
+    const parsedHero = parseThreadPath(hero.path);
+    const heroSteps = parsedHero
+      ? refreshHeroSteps(
+          parsedHero.environmentId,
+          parsedHero.threadId,
+          hero.path,
+          appAtomRegistry.get(
+            environmentThreads.stateAtom(parsedHero.environmentId, parsedHero.threadId),
+          ),
+        )
+      : null;
+
     const attentionCount = activeThreads.filter(
       (t) => t.phase === "waiting_for_approval" || t.phase === "waiting_for_input",
     ).length;
@@ -164,6 +301,7 @@ export function installAndroidAutoRuntime(navigate: (href: string) => void): () 
       hero.phase,
       hero.title,
       String(activeThreads.length),
+      heroSteps ? `${heroSteps.done}/${heroSteps.total}:${heroSteps.detail}` : "",
       newlySettled ? `${newlySettled.path}:${newlySettled.phase}` : "",
     ].join("|");
     if (signature === lastActivitySignature) return;
@@ -177,6 +315,11 @@ export function installAndroidAutoRuntime(navigate: (href: string) => void): () 
       activity_path: hero.path,
       updated_at: String(Date.now()),
     };
+    if (heroSteps) {
+      payload.activity_progress_done = String(heroSteps.done);
+      payload.activity_progress_total = String(heroSteps.total);
+      payload.activity_detail = heroSteps.detail;
+    }
     visibleRows.forEach((row, index) => {
       payload[`activity_line_${index}`] = `${row.status}\t${row.title}\t${row.project}`;
     });
@@ -197,10 +340,15 @@ export function installAndroidAutoRuntime(navigate: (href: string) => void): () 
 
   const pushThreads = (rawThreads: ReadonlyArray<EnvironmentThreadShell>): void => {
     try {
+      for (const thread of rawThreads) {
+        const path = `/threads/${String(thread.environmentId)}/${String(thread.id)}`;
+        latestUserMessageByPath.set(path, thread.latestUserMessageAt ?? null);
+      }
       const summaries = rawThreads
         .map((thread) => summarizeThread(thread))
         .sort((a, b) => phasePriority(a.phase) - phasePriority(b.phase) || b.updatedAt - a.updatedAt)
         .slice(0, 12);
+      lastSummaries = summaries;
       syncAndroidAutoThreads(summaries);
       mirrorLocalNotification(summaries);
     } catch (error) {
@@ -234,6 +382,7 @@ export function installAndroidAutoRuntime(navigate: (href: string) => void): () 
 
   return () => {
     unsubscribeThreads();
+    unsubscribeHeroDetail?.();
     unsubscribeActions();
     appStateSub.remove();
   };

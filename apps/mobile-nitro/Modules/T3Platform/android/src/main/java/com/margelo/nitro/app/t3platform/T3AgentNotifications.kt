@@ -35,6 +35,7 @@ object T3AgentNotifications {
   private const val STORE = "t3-agent-notifications"
   private const val ACTIVITY_CHANNEL = "agent-activity"
   private const val ALERT_CHANNEL = "agent-alerts"
+  private const val QUESTION_CHANNEL = "agent-questions"
   private const val ACTIVITY_TAG = "t3-agent-activity"
   private const val ALERT_TAG = "t3-agent-alert"
   private const val ALERT_THREAD_TAG = "$ALERT_TAG-thread:"
@@ -163,6 +164,7 @@ object T3AgentNotifications {
       val visibleThread = threadOnScreen
       val onScreen = resumed && visibleThread != null && data["alert_path"] == visibleThread
       val current = advanceThreadAlert(prefs, data)
+      val channelId = alertChannelFor(data)
       if (!onScreen && current) {
         postAlert(context, scheme, data, alertId)
       }
@@ -172,7 +174,7 @@ object T3AgentNotifications {
       ).apply()
       return !onScreen && current && (
         Build.VERSION.SDK_INT < 26 ||
-          manager(context).getNotificationChannel(ALERT_CHANNEL)?.importance !=
+          manager(context).getNotificationChannel(channelId)?.importance !=
           NotificationManager.IMPORTANCE_NONE
         )
     }
@@ -191,7 +193,8 @@ object T3AgentNotifications {
     val tag = threadGroup?.let { "$ALERT_THREAD_TAG$it" } ?: ALERT_TAG
     val id = if (threadGroup != null) 0 else alertId.hashCode()
     val group = threadGroup ?: ALERT_TAG
-    val notification = base(context, ALERT_CHANNEL)
+    val channelId = alertChannelFor(data)
+    val notification = base(context, channelId)
       .setContentTitle(title)
       .setContentText(body)
       .setStyle(NotificationCompat.BigTextStyle().bigText(body))
@@ -202,7 +205,7 @@ object T3AgentNotifications {
       )
       .build()
     manager(context).notify(tag, id, notification)
-    postGroupSummary(context, scheme, group, data)
+    postGroupSummary(context, scheme, group, channelId, data)
   }
 
   private fun advanceThreadAlert(prefs: SharedPreferences, data: Map<String, String>): Boolean {
@@ -227,6 +230,7 @@ object T3AgentNotifications {
     context: Context,
     scheme: String,
     group: String,
+    channelId: String,
     data: Map<String, String>,
   ) {
     val children = manager(context).activeNotifications.filter {
@@ -237,7 +241,7 @@ object T3AgentNotifications {
     children.forEach {
       style.addLine(it.notification.extras.getCharSequence(Notification.EXTRA_TEXT))
     }
-    val summary = base(context, ALERT_CHANNEL)
+    val summary = base(context, channelId)
       .setContentTitle(data["alert_title"].orEmpty().take(120))
       .setContentText(data["alert_body"].orEmpty().take(608))
       .setStyle(style)
@@ -363,16 +367,40 @@ object T3AgentNotifications {
 
   private fun manager(context: Context) = context.getSystemService(NotificationManager::class.java)
 
+  private fun alertChannelFor(data: Map<String, String>): String {
+    val phase = data["activity_phase"]
+    return if (phase == "waiting_for_approval" || phase == "waiting_for_input") {
+      QUESTION_CHANNEL
+    } else {
+      ALERT_CHANNEL
+    }
+  }
+
   private fun channels(context: Context) {
     if (Build.VERSION.SDK_INT >= 26) {
       manager(context).createNotificationChannels(
         listOf(
-          NotificationChannel(ALERT_CHANNEL, "Agent alerts", NotificationManager.IMPORTANCE_HIGH),
+          NotificationChannel(
+            QUESTION_CHANNEL,
+            "Questions & approvals",
+            NotificationManager.IMPORTANCE_HIGH,
+          ).apply {
+            description = "Questions and approvals waiting for your response"
+          },
           NotificationChannel(
             ACTIVITY_CHANNEL,
-            "Ongoing agent activity",
+            "Live progress",
             NotificationManager.IMPORTANCE_LOW,
-          ),
+          ).apply {
+            description = "Ongoing live agent progress and step updates"
+          },
+          NotificationChannel(
+            ALERT_CHANNEL,
+            "Agent alerts",
+            NotificationManager.IMPORTANCE_HIGH,
+          ).apply {
+            description = "Normal notifications when an agent finishes or needs attention"
+          },
         ),
       )
     }
@@ -383,15 +411,17 @@ object T3AgentNotifications {
     return if (mark != 0) mark else context.applicationInfo.icon
   }
 
-  private fun base(context: Context, channel: String): NotificationCompat.Builder =
-    NotificationCompat.Builder(context, channel)
+  private fun base(context: Context, channel: String): NotificationCompat.Builder {
+    val highPriority = channel == ALERT_CHANNEL || channel == QUESTION_CHANNEL
+    return NotificationCompat.Builder(context, channel)
       .setPriority(
-        if (channel == ALERT_CHANNEL) NotificationCompat.PRIORITY_HIGH else NotificationCompat.PRIORITY_LOW,
+        if (highPriority) NotificationCompat.PRIORITY_HIGH else NotificationCompat.PRIORITY_LOW,
       )
-      .setDefaults(if (channel == ALERT_CHANNEL) Notification.DEFAULT_ALL else 0)
+      .setDefaults(if (highPriority) Notification.DEFAULT_ALL else 0)
       .setSmallIcon(smallIconRes(context))
       .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
       .setShowWhen(false)
+  }
 
   private fun contentIntent(
     context: Context,

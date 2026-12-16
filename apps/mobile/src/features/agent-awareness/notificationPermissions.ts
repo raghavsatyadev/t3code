@@ -53,10 +53,23 @@ export const requestAgentNotificationPermission: Effect.Effect<
   if (Platform.OS === "android") {
     yield* Effect.tryPromise({
       try: () =>
-        Notifications.setNotificationChannelAsync("agent-alerts", {
-          name: m(msg("Agent alerts")),
-          importance: Notifications.AndroidImportance.HIGH,
-        }),
+        Promise.all([
+          Notifications.setNotificationChannelAsync("agent-questions", {
+            name: m(msg("Questions & approvals")),
+            description: m(msg("Questions and approvals waiting for your response")),
+            importance: Notifications.AndroidImportance.HIGH,
+          }),
+          Notifications.setNotificationChannelAsync("agent-activity", {
+            name: m(msg("Live progress")),
+            description: m(msg("Ongoing live agent progress and step updates")),
+            importance: Notifications.AndroidImportance.LOW,
+          }),
+          Notifications.setNotificationChannelAsync("agent-alerts", {
+            name: m(msg("Agent alerts")),
+            description: m(msg("Normal notifications when an agent finishes or needs attention")),
+            importance: Notifications.AndroidImportance.HIGH,
+          }),
+        ]),
       catch: (cause) => new NotificationPermissionRequestError({ cause }),
     });
   }

@@ -46,6 +46,7 @@ object AgentNotifications {
   private const val STORE = "t3-agent-notifications"
   private const val ACTIVITY_CHANNEL = "agent-activity"
   private const val ALERT_CHANNEL = "agent-alerts"
+  private const val QUESTION_CHANNEL = "agent-questions"
   internal const val ACTIVITY_TAG = "t3-agent-activity"
   private const val ALERT_TAG = "t3-agent-alert"
   private const val ALERT_THREAD_TAG = "$ALERT_TAG-thread:"
@@ -164,6 +165,7 @@ object AgentNotifications {
       val visibleThread = threadOnScreen
       val onScreen = resumed && visibleThread != null && data["alert_path"] == visibleThread
       val current = advanceThreadAlert(prefs, data)
+      val channelId = alertChannelFor(data)
       if (!onScreen && current) {
         postAlert(context, scheme, data, alertId)
       }
@@ -174,7 +176,7 @@ object AgentNotifications {
       // Android drops posts to a blocked channel, so that alert shows nothing.
       return !onScreen && current && (
         Build.VERSION.SDK_INT < 26 ||
-          manager(context).getNotificationChannel(ALERT_CHANNEL)?.importance !=
+          manager(context).getNotificationChannel(channelId)?.importance !=
           NotificationManager.IMPORTANCE_NONE
         )
     }
@@ -198,7 +200,8 @@ object AgentNotifications {
     val group = threadGroup ?: ALERT_TAG
     val threadPath = data["alert_path"]?.takeIf { it.startsWith("/threads/") }
     val project = activityRows(data).firstOrNull()?.project.orEmpty()
-    val builder = base(context, ALERT_CHANNEL)
+    val channelId = alertChannelFor(data)
+    val builder = base(context, channelId)
       .setContentTitle(title).setContentText(body)
       .setAutoCancel(true)
       .setGroup(group)
@@ -222,7 +225,7 @@ object AgentNotifications {
         AgentAutoMessaging.applyToAlert(
           context = context,
           builder = builder,
-          channelId = ALERT_CHANNEL,
+          channelId = channelId,
           tag = tag,
           notificationId = id,
           threadPath = threadPath,
@@ -235,7 +238,7 @@ object AgentNotifications {
       }
     }
     manager(context).notify(tag, id, builder.build())
-    postGroupSummary(context, scheme, group, data)
+    postGroupSummary(context, scheme, group, channelId, data)
   }
 
   // updated_at is when the relay read the thread's current state, so unlike the turn's own
@@ -262,6 +265,7 @@ object AgentNotifications {
     context: Context,
     scheme: String,
     group: String,
+    channelId: String,
     data: Map<String, String>
   ) {
     val children = manager(context).activeNotifications.filter {
@@ -272,7 +276,7 @@ object AgentNotifications {
     children.forEach {
       style.addLine(it.notification.extras.getCharSequence(android.app.Notification.EXTRA_TEXT))
     }
-    val summary = base(context, ALERT_CHANNEL)
+    val summary = base(context, channelId)
       .setContentTitle(data["alert_title"].orEmpty().take(120))
       .setContentText(data["alert_body"].orEmpty().take(608))
       .setStyle(style)
@@ -434,8 +438,10 @@ object AgentNotifications {
     val openThread = contentIntent(context, scheme, data["activity_path"], ACTIVITY_ID)
     // Retained results still need Android's ongoing flag to remain promoted.
     val ongoing = active || Build.VERSION.SDK_INT >= 36
-    val builder = base(context, ACTIVITY_CHANNEL)
-      .setOngoing(ongoing).setAutoCancel(false).setOnlyAlertOnce(true).setSilent(true)
+    val channelId = if (inlineInteractive) QUESTION_CHANNEL else ACTIVITY_CHANNEL
+    val builder = base(context, channelId)
+      .setOngoing(ongoing).setAutoCancel(false).setOnlyAlertOnce(true)
+      .setSilent(!inlineInteractive)
       .setTimeoutAfter(remainingMs)
       // Live Updates must remain uncolorized to qualify for promotion.
       .setColorized(false)
@@ -509,36 +515,61 @@ object AgentNotifications {
 
   private fun manager(context: Context) = context.getSystemService(NotificationManager::class.java)
 
+  private fun isQuestionNotification(data: Map<String, String>): Boolean {
+    val phase = data["activity_phase"]
+    return phase == "waiting_for_approval" ||
+      phase == "waiting_for_input" ||
+      AgentQuickInput.hasInteractiveInput(data)
+  }
+
+  private fun alertChannelFor(data: Map<String, String>): String =
+    if (isQuestionNotification(data)) QUESTION_CHANNEL else ALERT_CHANNEL
+
   private fun channels(context: Context) {
     if (Build.VERSION.SDK_INT >= 26) {
       manager(context).createNotificationChannels(
         listOf(
-          NotificationChannel(ALERT_CHANNEL, "Agent alerts", NotificationManager.IMPORTANCE_HIGH),
+          NotificationChannel(
+            QUESTION_CHANNEL,
+            "Questions & approvals",
+            NotificationManager.IMPORTANCE_HIGH
+          ).apply {
+            description = "Questions and approvals waiting for your response"
+          },
           NotificationChannel(
             ACTIVITY_CHANNEL,
-            "Ongoing agent activity",
+            "Live progress",
             NotificationManager.IMPORTANCE_LOW
-          ),
+          ).apply {
+            description = "Ongoing live agent progress and step updates"
+          },
+          NotificationChannel(
+            ALERT_CHANNEL,
+            "Agent alerts",
+            NotificationManager.IMPORTANCE_HIGH
+          ).apply {
+            description = "Normal notifications when an agent finishes or needs attention"
+          },
         )
       )
     }
   }
 
-  private fun base(context: Context, channel: String): NotificationCompat.Builder =
-    NotificationCompat.Builder(context, channel)
+  private fun base(context: Context, channel: String): NotificationCompat.Builder {
+    val highPriority = channel == ALERT_CHANNEL || channel == QUESTION_CHANNEL
+    return NotificationCompat.Builder(context, channel)
       .setPriority(
-        if (channel ==
-          ALERT_CHANNEL
-        ) {
+        if (highPriority) {
           NotificationCompat.PRIORITY_HIGH
         } else {
           NotificationCompat.PRIORITY_LOW
         }
       )
-      .setDefaults(if (channel == ALERT_CHANNEL) Notification.DEFAULT_ALL else 0)
+      .setDefaults(if (highPriority) Notification.DEFAULT_ALL else 0)
       .setSmallIcon(R.drawable.agent_activity_mark)
       .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
       .setShowWhen(false)
+  }
 
   private fun contentIntent(
     context: Context,

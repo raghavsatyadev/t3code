@@ -86,6 +86,7 @@ object AgentNotifications {
   fun clear(context: Context) {
     cancelActivity(context)
     CarThreadStore.clear(context)
+    AgentAutoMessaging.clearConversations(context)
     context.getSharedPreferences(STORE, Context.MODE_PRIVATE).edit().clear().apply()
     val manager = manager(context)
     manager.activeNotifications.filter {
@@ -232,6 +233,7 @@ object AgentNotifications {
           title = title,
           body = body,
           timestamp = timestamp,
+          openIntent = openIntent(context, scheme, threadPath),
         )
       } else {
         builder.setStyle(NotificationCompat.BigTextStyle().bigText(body))
@@ -577,18 +579,22 @@ object AgentNotifications {
       .setShowWhen(false)
   }
 
+  private fun openIntent(context: Context, scheme: String, path: String?): Intent? {
+    val threadPath = path?.takeIf { it.startsWith("/threads/") }
+    val route = threadPath?.takeUnless { it.contains('?') || it.contains('#') } ?: "/"
+    val intent = context.packageManager.getLaunchIntentForPackage(context.packageName)
+      ?: return null
+    return intent.setAction(Intent.ACTION_VIEW).setData(Uri.parse("$scheme:/$route"))
+      .addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+  }
+
   private fun contentIntent(
     context: Context,
     scheme: String,
     path: String?,
     id: Int
   ): PendingIntent? {
-    val threadPath = path?.takeIf { it.startsWith("/threads/") }
-    val route = threadPath?.takeUnless { it.contains('?') || it.contains('#') } ?: "/"
-    val intent = context.packageManager.getLaunchIntentForPackage(context.packageName)
-      ?: return null
-    intent.setAction(Intent.ACTION_VIEW).setData(Uri.parse("$scheme:/$route"))
-      .addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+    val intent = openIntent(context, scheme, path) ?: return null
     return PendingIntent.getActivity(
       context,
       id,

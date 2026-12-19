@@ -1,5 +1,6 @@
 package expo.modules.t3agentnotifications
 
+import android.app.Notification
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.BroadcastReceiver
@@ -11,6 +12,8 @@ import android.os.Build
 import androidx.core.app.NotificationCompat
 import androidx.core.app.Person
 import androidx.core.app.RemoteInput
+import androidx.core.content.pm.ShortcutInfoCompat
+import androidx.core.content.pm.ShortcutManagerCompat
 import androidx.core.graphics.drawable.IconCompat
 
 class AgentAutoReplyReceiver : BroadcastReceiver() {
@@ -27,7 +30,8 @@ class AgentAutoReadReceiver : BroadcastReceiver() {
 
 /**
  * Adds Android Auto hands-free messaging semantics (MessagingStyle, voice RemoteInput
- * reply, and Mark as Read) to single-thread agent alerts.
+ * reply, and Mark as Read) to single-thread agent alerts, and keeps each thread's
+ * recent messages in one conversation.
  */
 object AgentAutoMessaging {
   const val EXTRA_VOICE_REPLY = "t3_auto_voice_reply"
@@ -36,6 +40,10 @@ object AgentAutoMessaging {
   const val EXTRA_NOTIFICATION_TAG = "t3_notification_tag"
   const val EXTRA_NOTIFICATION_ID = "t3_notification_id"
   const val EXTRA_CHANNEL_ID = "t3_channel_id"
+
+  private const val MAX_MESSAGES = 10
+  private const val DUPLICATE_WINDOW_MS = 60_000L
+  private const val SHORTCUT_PREFIX = "t3-thread:"
 
   fun applyToAlert(
     context: Context,
@@ -46,18 +54,103 @@ object AgentAutoMessaging {
     threadPath: String,
     title: String,
     body: String,
-    timestamp: Long
+    timestamp: Long,
+    openIntent: Intent?
   ) {
-    val user = Person.Builder().setName("You").build()
-    val agentIcon = appAvatarIcon(context)
-    val agent = Person.Builder()
-      .setName(title.ifBlank { "T3 Code" })
-      .apply { if (agentIcon != null) setIcon(agentIcon) }
-      .build()
-    val style = NotificationCompat.MessagingStyle(user)
-      .addMessage(body, timestamp, agent)
-    builder.setStyle(style)
+    val agent = agentPerson(context, title)
+    val history = activeHistory(context, tag, notificationId)
+    // The relay push and the in-app mirror can both announce the same event.
+    val last = history.lastOrNull()
+    val repeated = last != null && last.person != null && last.text?.toString() == body &&
+      timestamp - last.timestamp in -DUPLICATE_WINDOW_MS..DUPLICATE_WINDOW_MS
+    val message = NotificationCompat.MessagingStyle.Message(body, timestamp, agent)
+    builder.setStyle(conversation(agent, if (repeated) history else history + message))
+      .setCategory(NotificationCompat.CATEGORY_MESSAGE)
+    publishConversation(context, threadPath, title, agent, openIntent)?.let {
+      builder.setShortcutInfo(it)
+    }
+    addActions(context, builder, channelId, tag, notificationId, threadPath, title)
+  }
 
+  private fun agentPerson(context: Context, title: String): Person {
+    val icon = appAvatarIcon(context)
+    return Person.Builder()
+      .setName(title.ifBlank { "T3 Code" })
+      .apply { if (icon != null) setIcon(icon) }
+      .build()
+  }
+
+  private fun activeNotification(context: Context, tag: String, id: Int): Notification? =
+    context.getSystemService(NotificationManager::class.java).activeNotifications
+      .firstOrNull { it.tag == tag && it.id == id }?.notification
+
+  private fun activeHistory(
+    context: Context,
+    tag: String,
+    id: Int
+  ): List<NotificationCompat.MessagingStyle.Message> =
+    activeNotification(context, tag, id)
+      ?.let { NotificationCompat.MessagingStyle.extractMessagingStyleFromNotification(it) }
+      ?.messages.orEmpty()
+
+  /** Messages without a sender are the user's own, as MessagingStyle defines them. */
+  private fun conversation(
+    agent: Person,
+    messages: List<NotificationCompat.MessagingStyle.Message>
+  ): NotificationCompat.MessagingStyle {
+    val style = NotificationCompat.MessagingStyle(Person.Builder().setName("You").build())
+    messages.takeLast(MAX_MESSAGES).forEach {
+      style.addMessage(it.text, it.timestamp, if (it.person == null) null else agent)
+    }
+    return style
+  }
+
+  /** Android groups a notification under Conversations only when it has a long-lived shortcut. */
+  private fun publishConversation(
+    context: Context,
+    threadPath: String,
+    title: String,
+    agent: Person,
+    openIntent: Intent?
+  ): ShortcutInfoCompat? {
+    if (openIntent == null) return null
+    return try {
+      val shortcut = ShortcutInfoCompat.Builder(context, SHORTCUT_PREFIX + threadPath)
+        .setShortLabel(title.ifBlank { "T3 Code" })
+        .setIntent(openIntent)
+        .setPerson(agent)
+        .setLongLived(true)
+        // Keeps the app's own shortcuts ahead of threads and evicts threads first.
+        .setRank(100)
+        .apply { agent.icon?.let { setIcon(it) } }
+        .build()
+      shortcut.takeIf { ShortcutManagerCompat.pushDynamicShortcut(context, it) }
+    } catch (_: Exception) {
+      null
+    }
+  }
+
+  fun clearConversations(context: Context) {
+    try {
+      val ids = ShortcutManagerCompat.getShortcuts(
+        context,
+        ShortcutManagerCompat.FLAG_MATCH_DYNAMIC or ShortcutManagerCompat.FLAG_MATCH_CACHED
+      ).map { it.id }.filter { it.startsWith(SHORTCUT_PREFIX) }
+      if (ids.isNotEmpty()) ShortcutManagerCompat.removeLongLivedShortcuts(context, ids)
+    } catch (_: Exception) {
+      // The launcher may be unavailable while the profile is locked.
+    }
+  }
+
+  private fun addActions(
+    context: Context,
+    builder: NotificationCompat.Builder,
+    channelId: String,
+    tag: String,
+    notificationId: Int,
+    threadPath: String,
+    title: String
+  ) {
     val replyIntent = Intent(context, AgentAutoReplyReceiver::class.java)
       .putExtra(EXTRA_THREAD_PATH, threadPath)
       .putExtra(EXTRA_THREAD_TITLE, title)
@@ -120,20 +213,23 @@ object AgentAutoMessaging {
     CarThreadStore.enqueueAction(context, "reply", threadPath, reply, now)
 
     if (tag != null) {
-      val user = Person.Builder().setName("You").build()
-      val confirmed = NotificationCompat.Builder(context, channelId)
+      val current = activeNotification(context, tag, notificationId)
+      val history = activeHistory(context, tag, notificationId)
+      val mine = NotificationCompat.MessagingStyle.Message(reply, now, null as Person?)
+      val builder = NotificationCompat.Builder(context, channelId)
         .setSmallIcon(R.drawable.agent_activity_mark)
         .setContentTitle(title)
         .setContentText(reply)
-        .setStyle(
-          NotificationCompat.MessagingStyle(user)
-            .addMessage(reply, now, user)
-        )
+        .setStyle(conversation(agentPerson(context, title), history + mine))
+        .setCategory(NotificationCompat.CATEGORY_MESSAGE)
+        .setShortcutId(SHORTCUT_PREFIX + threadPath)
+        .setGroup(current?.group)
+        .setContentIntent(current?.contentIntent)
         .setSilent(true)
         .setAutoCancel(true)
-        .build()
+      addActions(context, builder, channelId, tag, notificationId, threadPath, title)
       context.getSystemService(NotificationManager::class.java)
-        .notify(tag, notificationId, confirmed)
+        .notify(tag, notificationId, builder.build())
     }
   }
 

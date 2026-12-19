@@ -2,10 +2,7 @@ import { CommandId, MessageId } from "@t3tools/contracts";
 
 import { uuidv4 } from "../../lib/uuid";
 import { enqueueThreadOutboxMessage } from "../../state/thread-outbox";
-import {
-  installAndroidNotificationRuntime,
-  parseThreadPath,
-} from "./androidNotificationRuntime";
+import { installAndroidNotificationRuntime, parseThreadPath } from "./androidNotificationRuntime";
 import { syncAndroidAutoThreads } from "./androidNotifications";
 import { extractPendingNotificationRequest } from "./androidQuickInputBridge";
 
@@ -20,19 +17,19 @@ export function installAndroidAutoRuntime(navigate: (href: string) => void): () 
         summaries
           .filter((summary) => summary.phase !== "completed")
           .map((summary) => {
-          const parsed = parseThreadPath(summary.path);
-          const pending =
-            parsed &&
-            (summary.phase === "waiting_for_approval" || summary.phase === "waiting_for_input")
-              ? extractPendingNotificationRequest(parsed.environmentId, parsed.threadId)
-              : null;
-          return {
-            ...summary,
-            detail: pending?.detail ?? summary.detail,
-            requestId: pending?.requestId ?? null,
-            inputPayload: pending?.kind === "user_input" ? pending.inputPayloadJson : null,
-          };
-        }),
+            const parsed = parseThreadPath(summary.path);
+            const pending =
+              parsed &&
+              (summary.phase === "waiting_for_approval" || summary.phase === "waiting_for_input")
+                ? extractPendingNotificationRequest(parsed.environmentId, parsed.threadId)
+                : null;
+            return {
+              ...summary,
+              detail: pending?.detail ?? summary.detail,
+              requestId: pending?.requestId ?? null,
+              inputPayload: pending?.kind === "user_input" ? pending.inputPayloadJson : null,
+            };
+          }),
       );
     },
     onAction: (event, parsed) => {

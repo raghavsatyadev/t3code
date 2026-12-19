@@ -3,6 +3,7 @@ package expo.modules.t3agentnotifications
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import org.json.JSONArray
 
 /**
  * Local ADB test receiver for previewing every notification layout, quick-input
@@ -15,6 +16,8 @@ import android.content.Intent
  * Modes: working | steps | grouped | approval_inline | approval_steps |
  *        input_yesno_inline | input_yesno_steps | input_long_inline |
  *        input_long_steps | input_multiselect | done_steps | done_auto | clear
+ *
+ * Three named sessions, run in this order: sessions | sessions_two_done | sessions_restart
  */
 class AgentMockTestReceiver : BroadcastReceiver() {
   override fun onReceive(context: Context, intent: Intent) {
@@ -23,6 +26,21 @@ class AgentMockTestReceiver : BroadcastReceiver() {
     val scheme = "t3code-preview"
     if (mode == "clear") {
       AgentNotifications.clear(context)
+      return
+    }
+    val sessions = when (mode) {
+      "sessions" -> listOf(LOGIN, NOTES, SEARCH)
+      "sessions_two_done" -> listOf(SEARCH)
+      "sessions_restart" -> listOf(LOGIN, SEARCH)
+      else -> null
+    }
+    if (sessions != null) {
+      if (mode == "sessions_two_done") {
+        listOf(LOGIN, NOTES).forEach {
+          AgentNotifications.showcase(context, scheme, it.finished(now))
+        }
+      }
+      AgentNotifications.showcase(context, scheme, running(sessions, now))
       return
     }
     val data: Map<String, String> = when (mode) {
@@ -226,5 +244,51 @@ class AgentMockTestReceiver : BroadcastReceiver() {
     }
     CarThreadStore.updateFromPush(context, data, now)
     AgentNotifications.showcase(context, scheme, data)
+  }
+
+  private class Session(val id: String, val title: String, val project: String) {
+    val path = "/threads/mock-env/$id"
+
+    fun finished(now: Long) = mapOf(
+      "alert_only" to "true",
+      "activity_phase" to "completed",
+      "activity_path" to path,
+      "activity_line_0" to "Done\t$title\t$project",
+      "alert_id" to "$id-$now",
+      "alert_group" to "[\"mock-env\",\"$id\"]",
+      "alert_title" to title,
+      "alert_body" to "Finished · $project",
+      "alert_path" to path,
+      "updated_at" to now.toString()
+    )
+  }
+
+  private fun running(sessions: List<Session>, now: Long) = buildMap {
+    put("active", "true")
+    put("activity_phase", "running")
+    put("activity_active_count", sessions.size.toString())
+    put("activity_path", sessions.first().path)
+    sessions.forEachIndexed { index, it ->
+      put("activity_line_$index", "Working\t${it.title}\t${it.project}")
+    }
+    if (sessions.size > 1) {
+      val rows = sessions.map {
+        mapOf(
+          "path" to it.path,
+          "title" to it.title,
+          "project" to it.project,
+          "status" to "Working",
+          "phase" to "running"
+        )
+      }
+      put("activity_threads", JSONArray(rows).toString())
+    }
+    put("updated_at", now.toString())
+  }
+
+  private companion object {
+    val LOGIN = Session("login", "Fix the login screen", "WardenPlus")
+    val NOTES = Session("notes", "Write release notes", "AppKit")
+    val SEARCH = Session("search", "Speed up job search", "JobFinder")
   }
 }

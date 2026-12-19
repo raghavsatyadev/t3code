@@ -32,7 +32,7 @@ export function extractPendingNotificationRequest(
     if (approval) {
       const detail =
         (typeof approval.detail === "string" && approval.detail.trim()) ||
-        (typeof approval.requestType === "string" && approval.requestType.trim()) ||
+        (typeof approval.reason === "string" && approval.reason.trim()) ||
         "Approval needed";
       return {
         kind: "approval",
@@ -44,7 +44,8 @@ export function extractPendingNotificationRequest(
     const userInput = pending.userInputs.find(
       (u) => u.responseCapability !== "not_resumable" && u.questions.length > 0,
     );
-    if (userInput) {
+    const firstQuestion = userInput?.questions[0];
+    if (userInput && firstQuestion) {
       const serialized = JSON.stringify({
         requestId: String(userInput.requestId),
         questions: userInput.questions.map((q) => ({
@@ -63,7 +64,7 @@ export function extractPendingNotificationRequest(
       return {
         kind: "user_input",
         requestId: String(userInput.requestId),
-        detail: userInput.questions[0]?.question ?? "Question for you",
+        detail: firstQuestion.question,
         inputPayloadJson: serialized,
       };
     }
@@ -91,9 +92,7 @@ export function dispatchQuickInputAction(
       }
     }
     if (!requestId) {
-      const pending = appAtomRegistry.get(
-        environmentThreadDetails.pendingRequestsAtom(parsed),
-      );
+      const pending = appAtomRegistry.get(environmentThreadDetails.pendingRequestsAtom(parsed));
       const liveApproval = pending?.approvals.find((a) => a.responseCapability === "live");
       requestId = liveApproval ? String(liveApproval.requestId) : null;
     }

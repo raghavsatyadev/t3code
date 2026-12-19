@@ -298,6 +298,11 @@ object AgentNotifications {
     channels(context)
     val prefs = context.getSharedPreferences(STORE, Context.MODE_PRIVATE)
     val alertId = data["alert_id"]
+    // Alerts for threads other than the live card's must not disturb that card.
+    if (data["alert_only"] == "true") {
+      if (alertId != null) postAlert(context, scheme, data, alertId)
+      return
+    }
     val active = data["active"] == "true"
     val wasActive = prefs.getBoolean("lastActive", false)
     val prevPath = prefs.getString("lastShowcasePath", null)

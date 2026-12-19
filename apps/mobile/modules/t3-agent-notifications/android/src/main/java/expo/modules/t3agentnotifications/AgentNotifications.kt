@@ -255,7 +255,8 @@ object AgentNotifications {
       "$ALERT_THREAD_TAG${JSONArray(it.removePrefix("/threads/").split('/'))}"
     }.toSet()
     val manager = manager(context)
-    manager.activeNotifications.filter { it.tag in tags }
+    manager.activeNotifications
+      .filter { it.tag in tags && !AgentAutoMessaging.endsWithReply(it.notification) }
       .forEach { manager.cancel(it.tag, it.id) }
   }
 

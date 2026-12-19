@@ -93,6 +93,13 @@ object AgentAutoMessaging {
       ?.let { NotificationCompat.MessagingStyle.extractMessagingStyleFromNotification(it) }
       ?.messages.orEmpty()
 
+  /** True while a conversation waits for the answer to the user's own reply. */
+  fun endsWithReply(notification: Notification): Boolean {
+    val last = NotificationCompat.MessagingStyle
+      .extractMessagingStyleFromNotification(notification)?.messages?.lastOrNull()
+    return last != null && last.person == null
+  }
+
   /** Messages without a sender are the user's own, as MessagingStyle defines them. */
   private fun conversation(
     agent: Person,

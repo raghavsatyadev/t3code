@@ -20,6 +20,7 @@ import {
 import {
   dispatchQuickInputAction,
   extractPendingNotificationRequest,
+  type PendingNotificationRequest,
 } from "./androidQuickInputBridge";
 
 export interface AndroidNotificationThreadSummary {
@@ -198,10 +199,8 @@ function phasePriority(phase: string): number {
       return 0;
     case "running":
       return 1;
-    case "failed":
-      return 2;
     default:
-      return 3;
+      return 2;
   }
 }
 
@@ -211,6 +210,54 @@ export interface AndroidNotificationRuntimeHooks {
     event: AndroidAgentActionEvent,
     parsed: { readonly environmentId: EnvironmentId; readonly threadId: ThreadId },
   ) => boolean;
+}
+
+function settledAlert(
+  thread: AndroidNotificationThreadSummary,
+  pendingRequest: PendingNotificationRequest | null,
+): Record<string, string> {
+  const body =
+    thread.phase === "waiting_for_approval"
+      ? pendingRequest?.kind === "approval"
+        ? pendingRequest.detail
+        : `Approval needed · ${thread.project}`
+      : thread.phase === "waiting_for_input"
+        ? pendingRequest?.kind === "user_input"
+          ? pendingRequest.detail
+          : `Question for you · ${thread.project}`
+        : thread.phase === "failed"
+          ? `Failed · ${thread.project}`
+          : `Finished · ${thread.project}`;
+  return {
+    alert_id: `local:${thread.path}:${thread.phase}:${Date.now()}`,
+    alert_group: thread.path.replace(/^\/threads\//, ""),
+    alert_title: thread.title,
+    alert_body: body,
+    alert_path: thread.path,
+  };
+}
+
+function requestFields(request: PendingNotificationRequest | null): Record<string, string> {
+  if (request?.kind === "approval") return { request_id: request.requestId };
+  if (request?.kind === "user_input") return { input_payload: request.inputPayloadJson };
+  return {};
+}
+
+/** Alerts for one thread without touching the live progress card. */
+function postThreadAlert(thread: AndroidNotificationThreadSummary): void {
+  const parsed = parseThreadPath(thread.path);
+  const pendingRequest = parsed
+    ? extractPendingNotificationRequest(parsed.environmentId, parsed.threadId)
+    : null;
+  showAndroidShowcaseAgentActivity({
+    alert_only: "true",
+    activity_phase: thread.phase,
+    activity_path: thread.path,
+    activity_line_0: `${thread.status}\t${thread.title}\t${thread.project}`,
+    updated_at: String(Date.now()),
+    ...requestFields(pendingRequest),
+    ...settledAlert(thread, pendingRequest),
+  });
 }
 
 /**
@@ -314,7 +361,7 @@ export function installAndroidNotificationRuntime(
         t.phase === "waiting_for_approval" ||
         t.phase === "waiting_for_input",
     );
-    const newlySettled = summaries.find((t) => {
+    const newlySettled = summaries.filter((t) => {
       const prev = previousPhaseByPath.get(t.path);
       return (
         prev !== undefined &&
@@ -331,8 +378,11 @@ export function installAndroidNotificationRuntime(
         retainedStepsByPath.delete(t.path);
       }
     }
-    const visibleRows =
-      activeThreads.length > 0 ? activeThreads.slice(0, 5) : newlySettled ? [newlySettled] : [];
+    const visibleRows = activeThreads.slice(0, 5);
+    const settledHero = newlySettled.find((t) => t === visibleRows[0]);
+    for (const t of newlySettled) {
+      if (t !== settledHero) postThreadAlert(t);
+    }
     if (visibleRows.length === 0) {
       lastActivitySignature = "";
       if (activityShown) {
@@ -350,16 +400,14 @@ export function installAndroidNotificationRuntime(
     const hero = visibleRows[0]!;
     ensureHeroDetailSubscription(hero);
     const parsedHero = parseThreadPath(hero.path);
-    const isActive = activeThreads.length > 0;
-    const heroSteps =
-      isActive && parsedHero
-        ? refreshHeroSteps(
-            hero,
-            appAtomRegistry.get(
-              environmentThreads.stateAtom(parsedHero.environmentId, parsedHero.threadId),
-            ),
-          )
-        : null;
+    const heroSteps = parsedHero
+      ? refreshHeroSteps(
+          hero,
+          appAtomRegistry.get(
+            environmentThreads.stateAtom(parsedHero.environmentId, parsedHero.threadId),
+          ),
+        )
+      : null;
     const pendingRequest = parsedHero
       ? extractPendingNotificationRequest(parsedHero.environmentId, parsedHero.threadId)
       : null;
@@ -374,20 +422,19 @@ export function installAndroidNotificationRuntime(
       (t) => t.phase === "waiting_for_approval" || t.phase === "waiting_for_input",
     ).length;
     const signature = [
-      isActive ? "1" : "0",
       hero.path,
       hero.phase,
       hero.title,
       String(activeThreads.length),
       heroSteps ? `${heroSteps.done}/${heroSteps.total}:${heroSteps.detail}` : "",
       pendingRequest ? `${pendingRequest.kind}:${pendingRequest.requestId}` : "",
-      newlySettled ? `${newlySettled.path}:${newlySettled.phase}` : "",
+      settledHero ? "settled" : "",
     ].join("|");
     if (signature === lastActivitySignature) return;
     lastActivitySignature = signature;
 
     const payload: Record<string, string> = {
-      active: String(isActive),
+      active: "true",
       activity_phase: hero.phase,
       activity_active_count: String(activeThreads.length),
       activity_attention_count: String(attentionCount),
@@ -401,11 +448,7 @@ export function installAndroidNotificationRuntime(
     } else if (pendingRequest) {
       payload.activity_detail = pendingRequest.detail;
     }
-    if (pendingRequest?.kind === "approval") {
-      payload.request_id = pendingRequest.requestId;
-    } else if (pendingRequest?.kind === "user_input") {
-      payload.input_payload = pendingRequest.inputPayloadJson;
-    }
+    Object.assign(payload, requestFields(pendingRequest));
     visibleRows.forEach((row, index) => {
       payload[`activity_line_${index}`] = `${row.status}\t${row.title}\t${row.project}`;
     });
@@ -446,25 +489,10 @@ export function installAndroidNotificationRuntime(
       payload.alert_title = hero.title;
       payload.alert_body = pendingRequest.detail;
       payload.alert_path = hero.path;
-    } else if (newlySettled) {
-      payload.alert_id = `local:${newlySettled.path}:${newlySettled.phase}:${Date.now()}`;
-      payload.alert_group = newlySettled.path.replace(/^\/threads\//, "");
-      payload.alert_title = newlySettled.title;
-      payload.alert_body =
-        newlySettled.phase === "waiting_for_approval"
-          ? pendingRequest?.kind === "approval"
-            ? pendingRequest.detail
-            : `Approval needed · ${newlySettled.project}`
-          : newlySettled.phase === "waiting_for_input"
-            ? pendingRequest?.kind === "user_input"
-              ? pendingRequest.detail
-              : `Question for you · ${newlySettled.project}`
-            : newlySettled.phase === "failed"
-              ? `Failed · ${newlySettled.project}`
-              : `Finished · ${newlySettled.project}`;
-      payload.alert_path = newlySettled.path;
+    } else if (settledHero) {
+      Object.assign(payload, settledAlert(settledHero, pendingRequest));
     }
-    activityShown = isActive;
+    activityShown = true;
     showAndroidShowcaseAgentActivity(payload);
   };
 

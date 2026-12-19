@@ -18,6 +18,7 @@ import androidx.lifecycle.ProcessLifecycleOwner
 import com.google.firebase.messaging.RemoteMessage
 import expo.modules.notifications.service.ExpoFirebaseMessagingService
 import java.security.MessageDigest
+import org.json.JSONArray
 
 class AgentMessagingService : ExpoFirebaseMessagingService() {
   override fun onMessageReceived(remoteMessage: RemoteMessage) {
@@ -243,6 +244,21 @@ object AgentNotifications {
     postGroupSummary(context, scheme, group, channelId, data)
   }
 
+  /** A thread that is working again makes its older alert out of date. */
+  private fun clearRunningThreadAlerts(context: Context, data: Map<String, String>) {
+    val running = AgentActivityGrouping.parseThreads(data["activity_threads"])
+      .filter { it.phase == "running" }.map { it.path }.toMutableSet()
+    if (data["activity_phase"] == "running") data["activity_path"]?.let { running += it }
+    // An alert that arrived with this update is newer than the state it describes.
+    data["alert_path"]?.let { running -= it }
+    val tags = running.map {
+      "$ALERT_THREAD_TAG${JSONArray(it.removePrefix("/threads/").split('/'))}"
+    }.toSet()
+    val manager = manager(context)
+    manager.activeNotifications.filter { it.tag in tags }
+      .forEach { manager.cancel(it.tag, it.id) }
+  }
+
   // updated_at is when the relay read the thread's current state, so unlike the turn's own
   // time it never moves backward: a push stamped earlier than the thread's last alert is late.
   private fun advanceThreadAlert(prefs: SharedPreferences, data: Map<String, String>): Boolean {
@@ -305,6 +321,7 @@ object AgentNotifications {
       if (alertId != null) postAlert(context, scheme, data, alertId)
       return
     }
+    clearRunningThreadAlerts(context, data)
     val active = data["active"] == "true"
     val wasActive = prefs.getBoolean("lastActive", false)
     val prevPath = prefs.getString("lastShowcasePath", null)
@@ -380,6 +397,7 @@ object AgentNotifications {
       return
     }
     prefs.edit().putLong("lastUpdate", updatedAt).putString("lastTerminal", terminal).apply()
+    clearRunningThreadAlerts(context, data)
     val active = data["active"] == "true"
     // Use absolute state expiry: a replay must not extend a finished card or
     // make an abandoned host look active indefinitely. Older relays omit it.

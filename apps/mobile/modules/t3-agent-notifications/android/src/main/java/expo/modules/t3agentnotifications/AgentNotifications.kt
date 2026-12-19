@@ -445,6 +445,8 @@ object AgentNotifications {
       .setTimeoutAfter(remainingMs)
       // Live Updates must remain uncolorized to qualify for promotion.
       .setColorized(false)
+      // Android otherwise holds back a foreground service's first card for up to 10 seconds.
+      .setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_IMMEDIATE)
       .setRequestPromotedOngoing(ongoing)
       .setShortCriticalText(if (ongoing) presentation.chip else null)
       .setContentIntent(openThread)

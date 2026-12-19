@@ -310,16 +310,15 @@ object AgentNotifications {
     val phase = data["activity_phase"]
     val needsUser = phase == "waiting_for_approval" || phase == "waiting_for_input"
     val inlineInteractive = needsUser && !hasSteps && AgentQuickInput.hasInteractiveInput(data)
-    // Reuse the main session notification for questions/approvals when no live
-    // step bar is shown; post a separate alert when a step bar is active.
+    val finished = !active && !needsUser
+    // Always post finished/failed alerts as normal notifications; reuse the main
+    // session notification only for inline questions/approvals without a step bar.
     val postSeparateAlert =
-      alertId != null && !inlineInteractive && (needsUser || !hasSteps || active)
+      alertId != null && !inlineInteractive && (needsUser || finished || !hasSteps || active)
     if (postSeparateAlert) {
       postAlert(context, scheme, data, alertId!!)
     }
-    val coveredByAlert = !active && !hasSteps && postSeparateAlert &&
-      data["alert_path"] == data["activity_path"]
-    if (coveredByAlert || (prefs.getBoolean("dismissed", false) && !needsUser)) {
+    if (finished || (prefs.getBoolean("dismissed", false) && !needsUser)) {
       cancelActivity(context)
       return
     }
@@ -480,6 +479,7 @@ object AgentNotifications {
     active: Boolean,
     remainingMs: Long
   ) {
+    if (!active) AgentLiveKeepAliveService.stop(context)
     val notification = buildActivityNotification(context, scheme, data, active, remainingMs)
     manager(context).notify(ACTIVITY_TAG, ACTIVITY_ID, notification)
     if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) {
@@ -506,6 +506,7 @@ object AgentNotifications {
     AgentLiveKeepAliveService.stop(context)
     val mgr = manager(context)
     mgr.cancel(ACTIVITY_TAG, ACTIVITY_ID)
+    mgr.cancel(null, ACTIVITY_ID)
     AgentActivityGrouping.cancelSecondaryThreads(mgr)
     if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) {
       context.getSystemService(AlarmManager::class.java).cancel(expiryIntent(context))

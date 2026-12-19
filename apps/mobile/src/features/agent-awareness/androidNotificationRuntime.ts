@@ -81,7 +81,7 @@ function summarizeThread(thread: EnvironmentThreadShell): AndroidNotificationThr
     runtimeStatus === "waiting" ||
     latestRunStatus === "running" ||
     Boolean(thread.remoteWorking);
-  const isFailed = runtimeStatus === "error" || latestRunStatus === "error";
+  const isFailed = runtimeStatus === "failed" || latestRunStatus === "failed";
   const phase = thread.hasPendingApprovals
     ? "waiting_for_approval"
     : thread.hasPendingUserInput
@@ -109,7 +109,7 @@ function summarizeThread(thread: EnvironmentThreadShell): AndroidNotificationThr
     phase,
     detail: status,
     updatedAt,
-    latestRunId: thread.latestRun?.id ? String(thread.latestRun.id) : null,
+    latestRunId: thread.latestRun ? String(thread.latestRun.runId) : null,
   };
 }
 
@@ -145,9 +145,7 @@ function extractTodoStepProgress(
       : detailResult;
   if (!unwrapped || typeof unwrapped !== "object") return null;
   const rawData = (unwrapped as { readonly data?: Option.Option<unknown> }).data;
-  const projection = (
-    rawData && Option.isOption(rawData) ? Option.getOrNull(rawData) : null
-  ) as {
+  const projection = (rawData && Option.isOption(rawData) ? Option.getOrNull(rawData) : null) as {
     readonly plans?: ReadonlyArray<PlanLike>;
     readonly runs?: ReadonlyArray<{ readonly id?: string; readonly ordinal?: number }>;
   } | null;
@@ -251,6 +249,8 @@ export function installAndroidNotificationRuntime(
   let unsubscribeHeroRequests: (() => void) | null = null;
   let lastActivitySignature = "";
   let lastAlertedRequestId: string | null = null;
+  // Clear any orphaned live notification left over from a prior app process on first empty sync.
+  let activityShown = true;
 
   const refreshHeroSteps = (
     hero: AndroidNotificationThreadSummary,
@@ -320,35 +320,46 @@ export function installAndroidNotificationRuntime(
         prev !== undefined &&
         prev !== t.phase &&
         (t.phase === "completed" ||
+          t.phase === "failed" ||
           t.phase === "waiting_for_approval" ||
           t.phase === "waiting_for_input")
       );
     });
     for (const t of summaries) {
       previousPhaseByPath.set(t.path, t.phase);
+      if (t.phase === "completed" || t.phase === "failed") {
+        retainedStepsByPath.delete(t.path);
+      }
     }
-    const retainedHero = summaries.find((t) => retainedStepsByPath.has(t.path));
     const visibleRows =
-      activeThreads.length > 0
-        ? activeThreads.slice(0, 5)
-        : newlySettled
-          ? [newlySettled]
-          : retainedHero
-            ? [retainedHero]
-            : [];
-    if (visibleRows.length === 0) return;
+      activeThreads.length > 0 ? activeThreads.slice(0, 5) : newlySettled ? [newlySettled] : [];
+    if (visibleRows.length === 0) {
+      lastActivitySignature = "";
+      if (activityShown) {
+        activityShown = false;
+        showAndroidShowcaseAgentActivity({
+          active: "false",
+          activity_phase: "completed",
+          activity_active_count: "0",
+          updated_at: String(Date.now()),
+        });
+      }
+      return;
+    }
 
     const hero = visibleRows[0]!;
     ensureHeroDetailSubscription(hero);
     const parsedHero = parseThreadPath(hero.path);
-    const heroSteps = parsedHero
-      ? refreshHeroSteps(
-          hero,
-          appAtomRegistry.get(
-            environmentThreads.stateAtom(parsedHero.environmentId, parsedHero.threadId),
-          ),
-        )
-      : null;
+    const isActive = activeThreads.length > 0;
+    const heroSteps =
+      isActive && parsedHero
+        ? refreshHeroSteps(
+            hero,
+            appAtomRegistry.get(
+              environmentThreads.stateAtom(parsedHero.environmentId, parsedHero.threadId),
+            ),
+          )
+        : null;
     const pendingRequest = parsedHero
       ? extractPendingNotificationRequest(parsedHero.environmentId, parsedHero.threadId)
       : null;
@@ -362,7 +373,6 @@ export function installAndroidNotificationRuntime(
     const attentionCount = activeThreads.filter(
       (t) => t.phase === "waiting_for_approval" || t.phase === "waiting_for_input",
     ).length;
-    const isActive = activeThreads.length > 0;
     const signature = [
       isActive ? "1" : "0",
       hero.path,
@@ -442,16 +452,19 @@ export function installAndroidNotificationRuntime(
       payload.alert_title = newlySettled.title;
       payload.alert_body =
         newlySettled.phase === "waiting_for_approval"
-          ? (pendingRequest?.kind === "approval"
-              ? pendingRequest.detail
-              : `Approval needed · ${newlySettled.project}`)
+          ? pendingRequest?.kind === "approval"
+            ? pendingRequest.detail
+            : `Approval needed · ${newlySettled.project}`
           : newlySettled.phase === "waiting_for_input"
-            ? (pendingRequest?.kind === "user_input"
-                ? pendingRequest.detail
-                : `Question for you · ${newlySettled.project}`)
-            : `Finished · ${newlySettled.project}`;
+            ? pendingRequest?.kind === "user_input"
+              ? pendingRequest.detail
+              : `Question for you · ${newlySettled.project}`
+            : newlySettled.phase === "failed"
+              ? `Failed · ${newlySettled.project}`
+              : `Finished · ${newlySettled.project}`;
       payload.alert_path = newlySettled.path;
     }
+    activityShown = isActive;
     showAndroidShowcaseAgentActivity(payload);
   };
 
@@ -463,7 +476,9 @@ export function installAndroidNotificationRuntime(
       }
       const summaries = rawThreads
         .map((thread) => summarizeThread(thread))
-        .sort((a, b) => phasePriority(a.phase) - phasePriority(b.phase) || b.updatedAt - a.updatedAt)
+        .sort(
+          (a, b) => phasePriority(a.phase) - phasePriority(b.phase) || b.updatedAt - a.updatedAt,
+        )
         .slice(0, 12);
       lastSummaries = summaries;
       hooks?.onThreadsUpdated?.(summaries);

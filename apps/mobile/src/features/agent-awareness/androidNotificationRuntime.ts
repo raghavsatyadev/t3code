@@ -22,15 +22,18 @@ import {
   extractPendingNotificationRequest,
   type PendingNotificationRequest,
 } from "./androidQuickInputBridge";
+import {
+  compareAndroidThreads,
+  findNewlySettled,
+  isActivePhase,
+  type AndroidThreadState,
+} from "./androidThreadOrder";
 
-export interface AndroidNotificationThreadSummary {
-  readonly path: string;
+export interface AndroidNotificationThreadSummary extends AndroidThreadState {
   readonly title: string;
   readonly project: string;
   readonly status: string;
-  readonly phase: string;
   readonly detail: string;
-  readonly updatedAt: number;
   readonly latestRunId: string | null;
 }
 
@@ -110,6 +113,7 @@ function summarizeThread(thread: EnvironmentThreadShell): AndroidNotificationThr
     phase,
     detail: status,
     updatedAt,
+    latestUserMessageAt: Date.parse(thread.latestUserMessageAt ?? "") || 0,
     latestRunId: thread.latestRun ? String(thread.latestRun.runId) : null,
   };
 }
@@ -192,24 +196,17 @@ function extractTodoStepProgress(
   return { done, total, detail, latestUserMessageAt };
 }
 
-function phasePriority(phase: string): number {
-  switch (phase) {
-    case "waiting_for_approval":
-    case "waiting_for_input":
-      return 0;
-    case "running":
-      return 1;
-    default:
-      return 2;
-  }
-}
-
 export interface AndroidNotificationRuntimeHooks {
   readonly onThreadsUpdated?: (summaries: ReadonlyArray<AndroidNotificationThreadSummary>) => void;
   readonly onAction?: (
     event: AndroidAgentActionEvent,
     parsed: { readonly environmentId: EnvironmentId; readonly threadId: ThreadId },
   ) => boolean;
+}
+
+/** Matches the relay's key, so a push and the in-app alert share one notification. */
+function alertGroup(path: string): string {
+  return JSON.stringify(path.replace(/^\/threads\//, "").split("/"));
 }
 
 function settledAlert(
@@ -230,7 +227,7 @@ function settledAlert(
           : `Finished · ${thread.project}`;
   return {
     alert_id: `local:${thread.path}:${thread.phase}:${Date.now()}`,
-    alert_group: thread.path.replace(/^\/threads\//, ""),
+    alert_group: alertGroup(thread.path),
     alert_title: thread.title,
     alert_body: body,
     alert_path: thread.path,
@@ -355,23 +352,8 @@ export function installAndroidNotificationRuntime(
   const mirrorLocalNotification = (
     summaries: ReadonlyArray<AndroidNotificationThreadSummary>,
   ): void => {
-    const activeThreads = summaries.filter(
-      (t) =>
-        t.phase === "running" ||
-        t.phase === "waiting_for_approval" ||
-        t.phase === "waiting_for_input",
-    );
-    const newlySettled = summaries.filter((t) => {
-      const prev = previousPhaseByPath.get(t.path);
-      return (
-        prev !== undefined &&
-        prev !== t.phase &&
-        (t.phase === "completed" ||
-          t.phase === "failed" ||
-          t.phase === "waiting_for_approval" ||
-          t.phase === "waiting_for_input")
-      );
-    });
+    const activeThreads = summaries.filter((t) => isActivePhase(t.phase));
+    const newlySettled = findNewlySettled(previousPhaseByPath, summaries);
     for (const t of summaries) {
       previousPhaseByPath.set(t.path, t.phase);
       if (t.phase === "completed" || t.phase === "failed") {
@@ -400,14 +382,18 @@ export function installAndroidNotificationRuntime(
     const hero = visibleRows[0]!;
     ensureHeroDetailSubscription(hero);
     const parsedHero = parseThreadPath(hero.path);
-    const heroSteps = parsedHero
-      ? refreshHeroSteps(
-          hero,
-          appAtomRegistry.get(
-            environmentThreads.stateAtom(parsedHero.environmentId, parsedHero.threadId),
-          ),
-        )
-      : null;
+    const rowSteps = visibleRows.map((row) => {
+      const parsed = parseThreadPath(row.path);
+      return parsed
+        ? refreshHeroSteps(
+            row,
+            appAtomRegistry.get(
+              environmentThreads.stateAtom(parsed.environmentId, parsed.threadId),
+            ),
+          )
+        : null;
+    });
+    const heroSteps = rowSteps[0] ?? null;
     const pendingRequest = parsedHero
       ? extractPendingNotificationRequest(parsedHero.environmentId, parsedHero.threadId)
       : null;
@@ -422,11 +408,16 @@ export function installAndroidNotificationRuntime(
       (t) => t.phase === "waiting_for_approval" || t.phase === "waiting_for_input",
     ).length;
     const signature = [
-      hero.path,
-      hero.phase,
-      hero.title,
       String(activeThreads.length),
-      heroSteps ? `${heroSteps.done}/${heroSteps.total}:${heroSteps.detail}` : "",
+      ...visibleRows.flatMap((row, index) => {
+        const steps = rowSteps[index];
+        return [
+          row.path,
+          row.phase,
+          row.title,
+          steps ? `${steps.done}/${steps.total}:${steps.detail}` : "",
+        ];
+      }),
       pendingRequest ? `${pendingRequest.kind}:${pendingRequest.requestId}` : "",
       settledHero ? "settled" : "",
     ].join("|");
@@ -455,20 +446,7 @@ export function installAndroidNotificationRuntime(
     if (visibleRows.length > 1) {
       payload.activity_threads = JSON.stringify(
         visibleRows.map((row, index) => {
-          const steps =
-            index === 0
-              ? heroSteps
-              : (() => {
-                  const parsed = parseThreadPath(row.path);
-                  return parsed
-                    ? refreshHeroSteps(
-                        row,
-                        appAtomRegistry.get(
-                          environmentThreads.stateAtom(parsed.environmentId, parsed.threadId),
-                        ),
-                      )
-                    : null;
-                })();
+          const steps = rowSteps[index];
           return {
             path: row.path,
             title: row.title,
@@ -485,7 +463,7 @@ export function installAndroidNotificationRuntime(
     if (newInteractiveRequest && pendingRequest) {
       lastAlertedRequestId = pendingRequest.requestId;
       payload.alert_id = `local:${hero.path}:${pendingRequest.kind}:${pendingRequest.requestId}`;
-      payload.alert_group = hero.path.replace(/^\/threads\//, "");
+      payload.alert_group = alertGroup(hero.path);
       payload.alert_title = hero.title;
       payload.alert_body = pendingRequest.detail;
       payload.alert_path = hero.path;
@@ -504,9 +482,7 @@ export function installAndroidNotificationRuntime(
       }
       const summaries = rawThreads
         .map((thread) => summarizeThread(thread))
-        .sort(
-          (a, b) => phasePriority(a.phase) - phasePriority(b.phase) || b.updatedAt - a.updatedAt,
-        )
+        .sort(compareAndroidThreads)
         .slice(0, 12);
       lastSummaries = summaries;
       hooks?.onThreadsUpdated?.(summaries);

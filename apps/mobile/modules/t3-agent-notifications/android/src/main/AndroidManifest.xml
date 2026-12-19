@@ -42,7 +42,11 @@
     <receiver android:name=".AgentAutoReplyReceiver" android:exported="false" />
     <receiver android:name=".AgentAutoReadReceiver" android:exported="false" />
     <receiver android:name=".AgentQuickActionReceiver" android:exported="false" />
-    <receiver android:name=".AgentMockTestReceiver" android:exported="true">
+    <!-- adb shell holds DUMP; installed apps do not, so only adb can post mock alerts. -->
+    <receiver
+      android:name=".AgentMockTestReceiver"
+      android:exported="true"
+      android:permission="android.permission.DUMP">
       <intent-filter>
         <action android:name="expo.modules.t3agentnotifications.MOCK_TEST" />
       </intent-filter>

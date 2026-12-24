@@ -399,5 +399,58 @@ export const Head = () => <head>{/* <link rel="icon" href="/old.svg" /> */}</hea
         expect(resolved).toBeNull();
       }),
     );
+
+    it.effect(
+      "finds Android and Compose Multiplatform launcher icons preferring higher density",
+      () =>
+        Effect.gen(function* () {
+          const resolver = yield* ProjectFaviconResolver.ProjectFaviconResolver;
+          const path = yield* Path.Path;
+
+          const cmpCwd = yield* makeTempDir;
+          yield* writeTextFile(
+            cmpCwd,
+            "androidApp/src/main/res/mipmap-hdpi/ic_launcher.png",
+            "hdpi",
+          );
+          yield* writeTextFile(
+            cmpCwd,
+            "androidApp/src/main/res/mipmap-xxxhdpi/ic_launcher.png",
+            "xxxhdpi",
+          );
+          expect(yield* resolver.resolvePath(cmpCwd)).toBe(
+            path.join(
+              cmpCwd,
+              "androidApp",
+              "src",
+              "main",
+              "res",
+              "mipmap-xxxhdpi",
+              "ic_launcher.png",
+            ),
+          );
+
+          const playstoreCwd = yield* makeTempDir;
+          yield* writeTextFile(
+            playstoreCwd,
+            "composeApp/src/androidMain/res/mipmap-xxxhdpi/ic_launcher.webp",
+            "xxxhdpi",
+          );
+          yield* writeTextFile(
+            playstoreCwd,
+            "composeApp/src/androidMain/ic_launcher-playstore.png",
+            "playstore",
+          );
+          expect(yield* resolver.resolvePath(playstoreCwd)).toBe(
+            path.join(
+              playstoreCwd,
+              "composeApp",
+              "src",
+              "androidMain",
+              "ic_launcher-playstore.png",
+            ),
+          );
+        }),
+    );
   });
 });

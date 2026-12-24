@@ -31,6 +31,7 @@ import {
 } from "@t3tools/client-runtime/state/runtime";
 import { supportsAgentAwarenessPush } from "../agent-awareness/capabilities";
 import {
+  canPostAndroidLiveUpdates,
   openAndroidLiveUpdateSettings,
   supportsAndroidLiveUpdateSettings,
 } from "../agent-awareness/androidNotifications";
@@ -642,6 +643,7 @@ function ConfiguredSettingsNotificationsRouteScreen() {
             <SettingsRow
               icon="bolt.circle"
               label={gt`Live Update Settings`}
+              value={canPostAndroidLiveUpdates() ? gt`Enabled` : gt`Off`}
               onPress={() => {
                 void openAndroidLiveUpdateSettings().catch(() => {
                   Dialog.alert(

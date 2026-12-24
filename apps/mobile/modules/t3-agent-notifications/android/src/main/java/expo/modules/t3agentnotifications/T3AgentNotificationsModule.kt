@@ -1,5 +1,6 @@
 package expo.modules.t3agentnotifications
 
+import android.app.NotificationManager
 import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.os.Build
@@ -71,6 +72,15 @@ class T3AgentNotificationsModule : Module() {
       }
     }
 
+    Function("canPostPromotedNotifications") {
+      val context = appContext.reactContext ?: return@Function true
+      if (Build.VERSION.SDK_INT < 36) {
+        true
+      } else {
+        context.getSystemService(NotificationManager::class.java).canPostPromotedNotifications()
+      }
+    }
+
     Function("openLiveUpdateSettings") {
       val context = appContext.reactContext
       if (context == null || Build.VERSION.SDK_INT < 36) {
@@ -84,7 +94,16 @@ class T3AgentNotificationsModule : Module() {
           )
           true
         } catch (_: ActivityNotFoundException) {
-          false
+          try {
+            context.startActivity(
+              Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
+                .putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            )
+            true
+          } catch (_: ActivityNotFoundException) {
+            false
+          }
         }
       }
     }

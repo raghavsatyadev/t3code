@@ -52,4 +52,23 @@ describe("android thread notifications", () => {
       ),
     ).toEqual(["ask", "run", "new", "old"]);
   });
+
+  it("silently updates to waiting without firing a finished alert", () => {
+    const previous = new Map([
+      ["bg", "running"],
+      ["done", "waiting"],
+    ]);
+    const settled = findNewlySettled(previous, [
+      thread("bg", "waiting", 2, 5),
+      thread("done", "completed", 1, 6),
+    ]);
+    expect(settled.map((item) => item.path)).toEqual(["done"]);
+    expect(
+      order(
+        thread("done", "completed", 9, 1),
+        thread("bg", "waiting", 2, 5),
+        thread("run", "running", 3, 4),
+      ),
+    ).toEqual(["run", "bg", "done"]);
+  });
 });

@@ -35,6 +35,13 @@ internal enum class ActivityPhase(
     "Answer",
     R.color.agent_activity_input
   ),
+  WAITING(
+    "Waiting",
+    "Waiting",
+    "Waiting",
+    "Open",
+    R.color.agent_activity_waiting
+  ),
   STALE(
     "Waiting",
     "Waiting for an update",
@@ -81,6 +88,7 @@ internal fun activityPhase(data: Map<String, String>, rows: List<ActivityRow>): 
     "running" -> ActivityPhase.RUNNING
     "waiting_for_approval" -> ActivityPhase.APPROVAL
     "waiting_for_input" -> ActivityPhase.INPUT
+    "waiting" -> ActivityPhase.WAITING
     "stale" -> ActivityPhase.STALE
     "completed" -> ActivityPhase.COMPLETED
     "failed" -> ActivityPhase.FAILED

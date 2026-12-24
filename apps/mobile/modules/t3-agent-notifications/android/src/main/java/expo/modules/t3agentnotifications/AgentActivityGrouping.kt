@@ -77,8 +77,8 @@ internal object AgentActivityGrouping {
     val detail = if (inputThreads.isNotEmpty()) {
       "Needs input: " + inputThreads.joinToString(", ") { it.title }
     } else {
-      threads.joinToString(" · ") { "${it.status}: ${it.title}" }
-    }.take(160)
+      threads.joinToString("\n") { "${it.status}: ${it.title}" }
+    }.take(240)
 
     val chip = when {
       attentionCount > 0 && workingCount > 0 -> "${cap(attentionCount)}! ${cap(workingCount)}W"
@@ -92,6 +92,7 @@ internal object AgentActivityGrouping {
 
     return buildMap {
       put("active", active.toString())
+      put("activity_summary", "true")
       put("activity_phase", lead.phase)
       put("activity_active_count", totalActive.toString())
       put("activity_attention_count", attentionCount.toString())

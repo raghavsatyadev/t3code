@@ -1,5 +1,9 @@
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
-import { type EnvironmentId, RuntimeRequestId, type ThreadId } from "@t3tools/contracts";
+import {
+  type EnvironmentId,
+  RuntimeRequestId,
+  type ThreadId,
+} from "@t3tools/contracts/baseSchemas";
 
 import { appAtomRegistry } from "../../state/atom-registry";
 import { environmentThreadDetails, threadEnvironment } from "../../state/threads";

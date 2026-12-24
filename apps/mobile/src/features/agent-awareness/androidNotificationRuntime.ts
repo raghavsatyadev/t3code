@@ -1,5 +1,6 @@
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
 import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { backgroundWorkHoldsCompletion } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
 import * as Option from "effect/Option";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { AppState, Platform } from "react-native";
@@ -77,33 +78,45 @@ function summarizeThread(thread: EnvironmentThreadShell): AndroidNotificationThr
   const project = resolveProjectName(thread);
   const runtimeStatus = thread.runtime?.status;
   const latestRunStatus = thread.latestRun?.status;
+  const needsApproval = thread.hasPendingApprovals || thread.pendingSubagentRequest === "approval";
+  const needsInput = thread.hasPendingUserInput || thread.pendingSubagentRequest === "user_input";
+  const isBlockedOnWait = runtimeStatus === "running" && thread.blockedOnThreadWait === true;
+  const hasPendingBackgroundWork =
+    (thread.runningSubagentCount ?? 0) > 0 ||
+    backgroundWorkHoldsCompletion(thread.pendingBackgroundTasks ?? []);
   const isRunning =
-    runtimeStatus === "preparing" ||
-    runtimeStatus === "queued" ||
-    runtimeStatus === "starting" ||
-    runtimeStatus === "running" ||
-    runtimeStatus === "waiting" ||
-    latestRunStatus === "running" ||
-    Boolean(thread.remoteWorking);
+    !isBlockedOnWait &&
+    (runtimeStatus === "preparing" ||
+      runtimeStatus === "queued" ||
+      runtimeStatus === "starting" ||
+      runtimeStatus === "running" ||
+      runtimeStatus === "waiting" ||
+      latestRunStatus === "running" ||
+      Boolean(thread.remoteWorking));
+  const isWaiting = isBlockedOnWait || runtimeStatus === "idle" || hasPendingBackgroundWork;
   const isFailed = runtimeStatus === "failed" || latestRunStatus === "failed";
-  const phase = thread.hasPendingApprovals
+  const phase = needsApproval
     ? "waiting_for_approval"
-    : thread.hasPendingUserInput
+    : needsInput
       ? "waiting_for_input"
       : isRunning
         ? "running"
-        : isFailed
-          ? "failed"
-          : "completed";
-  const status = thread.hasPendingApprovals
+        : isWaiting
+          ? "waiting"
+          : isFailed
+            ? "failed"
+            : "completed";
+  const status = needsApproval
     ? "Approval"
-    : thread.hasPendingUserInput
+    : needsInput
       ? "Input"
       : isRunning
         ? "Working"
-        : isFailed
-          ? "Failed"
-          : "Done";
+        : isWaiting
+          ? "Waiting"
+          : isFailed
+            ? "Failed"
+            : "Done";
   const updatedAt = Date.parse(thread.updatedAt) || Date.now();
   return {
     path: `/threads/${String(thread.environmentId)}/${String(thread.id)}`,
@@ -301,7 +314,7 @@ export function installAndroidNotificationRuntime(
     detailState: unknown,
   ): StepProgressSnapshot | null => {
     const userMsgAt = latestUserMessageByPath.get(hero.path) ?? null;
-    const isRunning = hero.phase === "running";
+    const isRunning = hero.phase === "running" || hero.phase === "waiting";
     const live = extractTodoStepProgress(detailState, userMsgAt, hero.latestRunId, isRunning);
     if (live) {
       retainedStepsByPath.set(hero.path, live);

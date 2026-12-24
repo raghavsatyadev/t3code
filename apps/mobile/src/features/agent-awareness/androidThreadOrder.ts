@@ -10,11 +10,11 @@ function needsUser(phase: string): boolean {
 }
 
 export function isActivePhase(phase: string): boolean {
-  return phase === "running" || needsUser(phase);
+  return phase === "running" || phase === "waiting" || needsUser(phase);
 }
 
 function phasePriority(phase: string): number {
-  return needsUser(phase) ? 0 : phase === "running" ? 1 : 2;
+  return needsUser(phase) ? 0 : phase === "running" ? 1 : phase === "waiting" ? 2 : 3;
 }
 
 /** A running thread's updatedAt moves with every step, which would make live cards swap places. */
@@ -34,6 +34,11 @@ export function findNewlySettled<T extends AndroidThreadState>(
 ): ReadonlyArray<T> {
   return threads.filter((thread) => {
     const previous = previousPhaseByPath.get(thread.path);
-    return previous !== undefined && previous !== thread.phase && thread.phase !== "running";
+    return (
+      previous !== undefined &&
+      previous !== thread.phase &&
+      thread.phase !== "running" &&
+      thread.phase !== "waiting"
+    );
   });
 }

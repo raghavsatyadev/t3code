@@ -226,8 +226,10 @@ object AgentNotifications {
   /** A thread that is working again makes its older alert out of date. */
   private fun clearRunningThreadAlerts(context: Context, data: Map<String, String>) {
     val running = AgentActivityGrouping.parseThreads(data["activity_threads"])
-      .filter { it.phase == "running" }.map { it.path }.toMutableSet()
-    if (data["activity_phase"] == "running") data["activity_path"]?.let { running += it }
+      .filter { it.phase == "running" || it.phase == "waiting" }.map { it.path }.toMutableSet()
+    if (data["activity_phase"] == "running" || data["activity_phase"] == "waiting") {
+      data["activity_path"]?.let { running += it }
+    }
     // An alert that arrived with this update is newer than the state it describes.
     data["alert_path"]?.let { running -= it }
     val tags = running.map {

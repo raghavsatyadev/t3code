@@ -145,6 +145,9 @@ object AgentNotifications {
     MessageDigest.getInstance("SHA-256").digest("$userId:$deviceId".toByteArray())
       .joinToString("") { "%02x".format(it) }
 
+  private fun isAppInForeground(): Boolean =
+    ProcessLifecycleOwner.get().lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)
+
   private fun showAlert(
     context: Context,
     prefs: SharedPreferences,
@@ -158,9 +161,7 @@ object AgentNotifications {
       ?: prefs.getStringSet("seenAlerts", emptySet()).orEmpty().toList()
     if (alertId != null && alertId !in seen) {
       // Consume suppressed alerts so retries cannot resurface them later.
-      val resumed = ProcessLifecycleOwner.get().lifecycle.currentState.isAtLeast(
-        Lifecycle.State.RESUMED
-      )
+      val resumed = isAppInForeground()
       val visibleThread = threadOnScreen
       val onScreen = resumed && visibleThread != null && data["alert_path"] == visibleThread
       val current = advanceThreadAlert(prefs, data)
@@ -171,10 +172,11 @@ object AgentNotifications {
         "seenAlertsOrdered",
         (seen.takeLast(63) + alertId).joinToString("\n")
       ).apply()
+      val channelId = if (resumed) ACTIVITY_CHANNEL else ALERT_CHANNEL
       // Android drops posts to a blocked channel, so that alert shows nothing.
       return !onScreen && current && (
         Build.VERSION.SDK_INT < 26 ||
-          manager(context).getNotificationChannel(ALERT_CHANNEL)?.importance !=
+          manager(context).getNotificationChannel(channelId)?.importance !=
           NotificationManager.IMPORTANCE_NONE
         )
     }
@@ -198,13 +200,17 @@ object AgentNotifications {
     val group = threadGroup ?: ALERT_TAG
     val threadPath = data["alert_path"]?.takeIf { it.startsWith("/threads/") }
     val project = activityRows(data).firstOrNull()?.project.orEmpty()
-    val builder = base(context, ALERT_CHANNEL)
+    val silent = isAppInForeground()
+    val builder = base(context, if (silent) ACTIVITY_CHANNEL else ALERT_CHANNEL)
       .setContentTitle(title).setContentText(body)
       .setAutoCancel(true)
       .setGroup(group)
       .setContentIntent(
         contentIntent(context, scheme, data["alert_path"], (threadGroup ?: alertId).hashCode()),
       )
+    if (silent) {
+      builder.setSilent(true).setOnlyAlertOnce(true)
+    }
     val appliedQuickInput = threadPath != null && AgentQuickInput.applyToAlert(
       context = context,
       builder = builder,
@@ -328,7 +334,10 @@ object AgentNotifications {
     }
     val groupedThreads = AgentActivityGrouping.parseThreads(data["activity_threads"])
     val primaryData = if (groupedThreads.size > 1) {
-      groupedThreads.first().toSingleThreadData(active, data["updated_at"].orEmpty())
+      groupedThreads.first().toSingleThreadData(active, data["updated_at"].orEmpty()) + buildMap {
+        put("activity_active_count", data["activity_active_count"] ?: groupedThreads.size.toString())
+        data["activity_attention_count"]?.let { put("activity_attention_count", it) }
+      }
     } else {
       data
     }

@@ -1054,4 +1054,81 @@ class AgentNotificationsCompletionTest : AgentNotificationsFixture() {
     assertTrue(manager.activeNotifications.none { it.tag == "t3-agent-activity-summary" })
     assertTrue(manager.activeNotifications.none { it.tag?.startsWith("t3-agent-activity-thread:") == true })
   }
+
+  @Test
+  fun foregroundAlertsAreSilentAndBackgroundAlertsUseAlertChannel() {
+    val now = System.currentTimeMillis()
+    lifecycle.currentState = Lifecycle.State.RESUMED
+    AgentNotifications.showcase(
+      context,
+      "t3code-preview",
+      mapOf(
+        "alert_only" to "true",
+        "alert_id" to "fg-1",
+        "alert_group" to "[\"env-1\",\"t1\"]",
+        "alert_title" to "Build done",
+        "alert_body" to "Finished · CashbackPicker",
+        "alert_path" to "/threads/env-1/t1",
+        "updated_at" to now.toString()
+      )
+    )
+    val fgAlert = manager.activeNotifications
+      .single { it.tag == "t3-agent-alert-thread:[\"env-1\",\"t1\"]" }.notification
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+      assertEquals("agent-activity", fgAlert.channelId)
+    } else {
+      assertEquals(Notification.PRIORITY_LOW, fgAlert.priority)
+      assertEquals(0, fgAlert.defaults)
+    }
+    assertTrue(fgAlert.flags and Notification.FLAG_ONLY_ALERT_ONCE != 0)
+
+    lifecycle.currentState = Lifecycle.State.CREATED
+    AgentNotifications.showcase(
+      context,
+      "t3code-preview",
+      mapOf(
+        "alert_only" to "true",
+        "alert_id" to "bg-1",
+        "alert_group" to "[\"env-1\",\"t2\"]",
+        "alert_title" to "Build done",
+        "alert_body" to "Finished · CashbackPicker",
+        "alert_path" to "/threads/env-1/t2",
+        "updated_at" to (now + 1000).toString()
+      )
+    )
+    val bgAlert = manager.activeNotifications
+      .single { it.tag == "t3-agent-alert-thread:[\"env-1\",\"t2\"]" }.notification
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+      assertEquals("agent-alerts", bgAlert.channelId)
+    } else {
+      assertEquals(Notification.PRIORITY_HIGH, bgAlert.priority)
+    }
+  }
+
+  @Test
+  fun liveChipPreservesMultiSessionCountsAcrossGroupedThreads() {
+    val waitingMulti = ActivityPresentation(
+      mapOf(
+        "active" to "true",
+        "activity_phase" to "waiting",
+        "activity_active_count" to "3",
+        "activity_attention_count" to "0",
+        "activity_line_0" to "Waiting\tSync\tOpenEQ",
+      ),
+      active = true,
+    )
+    assertEquals("3 wait", waitingMulti.chip)
+
+    val runningMulti = ActivityPresentation(
+      mapOf(
+        "active" to "true",
+        "activity_phase" to "running",
+        "activity_active_count" to "4",
+        "activity_attention_count" to "0",
+        "activity_line_0" to "Working\tDeploy\tOpenEQ",
+      ),
+      active = true,
+    )
+    assertEquals("4 live", runningMulti.chip)
+  }
 }

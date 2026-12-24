@@ -80,6 +80,36 @@ const FALLBACK_FAVICON_CANDIDATES = [
   "src/lib/assets/favicon.svg",
 ] as const;
 
+// Standard Android & Compose Multiplatform (CMP) launcher icon locations, highest density first.
+const ANDROID_MODULE_ROOTS = [
+  "app/src/main",
+  "androidApp/src/main",
+  "composeApp/src/androidMain",
+  "androidCMP/src/main",
+  "android/app/src/main",
+  "wear/src/main",
+] as const;
+
+const ANDROID_LAUNCHER_SUFFIXES = [
+  "ic_launcher-playstore.png",
+  "res/mipmap-xxxhdpi/ic_launcher.png",
+  "res/mipmap-xxxhdpi/ic_launcher.webp",
+  "res/mipmap-xxhdpi/ic_launcher.png",
+  "res/mipmap-xxhdpi/ic_launcher.webp",
+  "res/mipmap-xhdpi/ic_launcher.png",
+  "res/mipmap-xhdpi/ic_launcher.webp",
+  "res/mipmap-hdpi/ic_launcher.png",
+  "res/mipmap-hdpi/ic_launcher.webp",
+] as const;
+
+const ANDROID_FAVICON_CANDIDATES: ReadonlyArray<string> = [
+  ...ANDROID_MODULE_ROOTS.flatMap((root) =>
+    ANDROID_LAUNCHER_SUFFIXES.map((suffix) => `${root}/${suffix}`),
+  ),
+  "desktop/src/main/resources/app_icon.png",
+  "composeApp/src/jvmMain/resources/app_icon.png",
+];
+
 const ICON_SOURCE_FILES = [
   "index.html",
   "public/index.html",
@@ -625,7 +655,12 @@ const make = Effect.gen(function* () {
       return sourceDeclared;
     }
 
-    return yield* findExistingFile(projectCwd, FALLBACK_FAVICON_CANDIDATES, "workspace");
+    const fallback = yield* findExistingFile(projectCwd, FALLBACK_FAVICON_CANDIDATES, "workspace");
+    if (fallback) {
+      return fallback;
+    }
+
+    return yield* findExistingFile(projectCwd, ANDROID_FAVICON_CANDIDATES, "workspace");
   });
 
   const faviconCache = yield* Cache.makeWith<string, string | null, ProjectFaviconResolutionError>(

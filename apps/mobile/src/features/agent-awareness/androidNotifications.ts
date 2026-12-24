@@ -26,6 +26,7 @@ interface AndroidAgentNotifications {
   configure(deviceId: string, userId: string, scheme: string, ongoingEnabled: boolean): void;
   clear(): void;
   setThreadOnScreen?(path: string | null): void;
+  canPostPromotedNotifications?(): boolean;
   openLiveUpdateSettings?(): boolean;
   showShowcaseActivity?(scheme: string, data: Record<string, string>): void;
   syncAutoThreads?(threadsJson: string): void;
@@ -74,6 +75,11 @@ export function setAndroidThreadOnScreen(path: string | null): void {
 
 export function supportsAndroidLiveUpdateSettings(): boolean {
   return Platform.OS === "android" && Number(Platform.Version) >= 36;
+}
+
+export function canPostAndroidLiveUpdates(): boolean {
+  if (!supportsAndroidLiveUpdateSettings()) return true;
+  return native?.canPostPromotedNotifications?.() ?? true;
 }
 
 export async function openAndroidLiveUpdateSettings(): Promise<void> {

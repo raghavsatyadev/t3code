@@ -3,7 +3,8 @@ import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { backgroundWorkHoldsCompletion } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
 import * as Option from "effect/Option";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
-import { AppState, Platform } from "react-native";
+import { getMessages, msg } from "gt-react-native";
+import { Alert, AppState, Platform } from "react-native";
 
 import { appAtomRegistry } from "../../state/atom-registry";
 import { environmentProjects } from "../../state/projects";
@@ -13,9 +14,12 @@ import {
   environmentThreads,
 } from "../../state/threads";
 import {
+  canPostAndroidLiveUpdates,
   consumePendingAndroidAgentActions,
+  openAndroidLiveUpdateSettings,
   showAndroidShowcaseAgentActivity,
   subscribeAndroidAgentActions,
+  supportsAndroidLiveUpdateSettings,
   type AndroidAgentActionEvent,
 } from "./androidNotifications";
 import {
@@ -514,8 +518,43 @@ export function installAndroidNotificationRuntime(
     },
   );
   const unsubscribeActions = subscribeAndroidAgentActions(handleAction);
+  let promptedLiveUpdates = false;
+  const maybePromptLiveUpdates = async (): Promise<void> => {
+    if (promptedLiveUpdates) return;
+    if (!supportsAndroidLiveUpdateSettings() || canPostAndroidLiveUpdates()) return;
+    promptedLiveUpdates = true;
+    const m = await getMessages();
+    Alert.alert(
+      m(msg("Enable Live Notifications")),
+      m(msg("Allow T3 Code to show active session counts in your status bar and Now Bar.")),
+      [
+        { text: m(msg("Not now")), style: "cancel" },
+        {
+          text: m(msg("Open Settings")),
+          onPress: () => {
+            void openAndroidLiveUpdateSettings();
+          },
+        },
+      ],
+    );
+  };
+
+  const promptTimer = setTimeout(() => {
+    void maybePromptLiveUpdates();
+  }, 1200);
+
   const appStateSub = AppState.addEventListener("change", (state) => {
-    if (state === "active") drainPending();
+    if (state === "active") {
+      drainPending();
+      if (
+        lastSummaries.length > 0 &&
+        supportsAndroidLiveUpdateSettings() &&
+        canPostAndroidLiveUpdates()
+      ) {
+        lastActivitySignature = "";
+        mirrorLocalNotification(lastSummaries);
+      }
+    }
   });
   queueMicrotask(() => {
     drainPending();
@@ -530,6 +569,7 @@ export function installAndroidNotificationRuntime(
   });
 
   return () => {
+    clearTimeout(promptTimer);
     unsubscribeThreads();
     unsubscribeHeroDetail?.();
     unsubscribeHeroRequests?.();

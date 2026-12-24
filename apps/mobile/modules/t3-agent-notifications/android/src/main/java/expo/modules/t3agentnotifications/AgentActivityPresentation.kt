@@ -123,7 +123,8 @@ internal class ActivityPresentation(data: Map<String, String>, private val activ
   private val rows = activityRows(data)
   private val hero = rows.firstOrNull()
   val phase = activityPhase(data, rows)
-  private val detail = data["activity_detail"]?.trim()?.takeIf { it.isNotEmpty() }?.take(160)
+  private val detail = data["activity_detail"]?.trim()?.takeIf { it.isNotEmpty() }?.take(240)
+  private val isSummaryPill = data["activity_summary"] == "true"
   private val progress = taskProgress(data)
   private val activeCount = data["activity_active_count"]?.toIntOrNull()?.coerceAtLeast(0)
     ?: rows.count { ActivityPhase.forStatus(it.status)?.finished != true }
@@ -252,11 +253,15 @@ internal class ActivityPresentation(data: Map<String, String>, private val activ
   }
 
   private fun singleThreadBody(context: Context, row: ActivityRow): CharSequence {
+    if (isSummaryPill && detail != null) return detail
     val effectivePhase = phase ?: ActivityPhase.forStatus(row.status)
     val label = effectivePhase?.heading ?: row.status
     val color = ContextCompat.getColor(context, effectivePhase?.color ?: R.color.agent_activity_waiting)
     val statusText = tinted(label, color, bold = true)
     if (detail == null) return statusText
+    if (detail.startsWith("$label:", ignoreCase = true) || detail.startsWith("$label ", ignoreCase = true)) {
+      return detail
+    }
     return SpannableStringBuilder().apply {
       append(statusText)
       append(" · ").append(detail)

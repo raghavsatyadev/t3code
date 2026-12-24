@@ -334,10 +334,13 @@ object AgentNotifications {
     }
     val groupedThreads = AgentActivityGrouping.parseThreads(data["activity_threads"])
     val primaryData = if (groupedThreads.size > 1) {
-      groupedThreads.first().toSingleThreadData(active, data["updated_at"].orEmpty()) + buildMap {
-        put("activity_active_count", data["activity_active_count"] ?: groupedThreads.size.toString())
-        data["activity_attention_count"]?.let { put("activity_attention_count", it) }
-      }
+      AgentActivityGrouping.buildSummaryPillData(
+        threads = groupedThreads,
+        active = active,
+        updatedAt = data["updated_at"].orEmpty(),
+        activeCountOverride = data["activity_active_count"]?.toIntOrNull(),
+        attentionCountOverride = data["activity_attention_count"]?.toIntOrNull(),
+      )
     } else {
       data
     }

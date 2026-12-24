@@ -151,9 +151,12 @@ internal class ActivityPresentation(data: Map<String, String>, private val activ
 
   private fun cap(count: Int): String = if (count > 9) "9+" else count.toString()
 
+  private val explicitChip = data["activity_chip"]?.trim()?.takeIf { it.isNotEmpty() }?.take(7)
+
   val chip = when {
     !active -> if (phase == ActivityPhase.FAILED) "Failed" else "Done"
-    phase == null -> data["activity_chip"]?.takeIf { it.isNotBlank() }?.take(7) ?: "Active"
+    explicitChip != null -> explicitChip
+    phase == null -> "Active"
     phase == ActivityPhase.RUNNING && activeCount > 1 -> "${cap(activeCount)} live"
     (phase == ActivityPhase.WAITING || phase == ActivityPhase.STALE) && activeCount > 1 ->
       "${cap(activeCount)} wait"

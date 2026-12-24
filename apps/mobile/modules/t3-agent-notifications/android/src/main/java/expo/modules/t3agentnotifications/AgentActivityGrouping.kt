@@ -43,6 +43,66 @@ internal object AgentActivityGrouping {
   const val THREAD_TAG_PREFIX = "t3-agent-activity-thread:"
   const val SUMMARY_TAG = "t3-agent-activity-summary"
 
+  private fun cap(count: Int): String = if (count > 9) "9+" else count.toString()
+
+  /**
+   * Builds a multi-session summary payload for the promoted Now Bar / Live Update pill
+   * showing working, waiting, and needs-input counts plus which thread needs input.
+   */
+  fun buildSummaryPillData(
+    threads: List<GroupedActivityThread>,
+    active: Boolean,
+    updatedAt: String,
+    activeCountOverride: Int? = null,
+    attentionCountOverride: Int? = null
+  ): Map<String, String> {
+    val inputThreads = threads.filter {
+      it.phase == "waiting_for_approval" || it.phase == "waiting_for_input"
+    }
+    val workingCount = threads.count { it.phase == "running" || it.phase == "starting" }
+    val waitingCount = threads.count { it.phase == "waiting" || it.phase == "stale" }
+    val attentionCount = attentionCountOverride ?: inputThreads.size
+    val totalActive = activeCountOverride ?: threads.size
+    val lead = inputThreads.firstOrNull() ?: threads.first()
+
+    val titleParts = buildList {
+      if (attentionCount > 0) {
+        add(if (attentionCount == 1) "1 needs input" else "$attentionCount need input")
+      }
+      if (workingCount > 0) add("$workingCount working")
+      if (waitingCount > 0) add("$waitingCount waiting")
+    }
+    val summaryTitle = titleParts.joinToString(" · ").ifEmpty { "$totalActive active" }
+
+    val detail = if (inputThreads.isNotEmpty()) {
+      "Needs input: " + inputThreads.joinToString(", ") { it.title }
+    } else {
+      threads.joinToString(" · ") { "${it.status}: ${it.title}" }
+    }.take(160)
+
+    val chip = when {
+      attentionCount > 0 && workingCount > 0 -> "${cap(attentionCount)}! ${cap(workingCount)}W"
+      attentionCount > 0 && waitingCount > 0 -> "${cap(attentionCount)}! ${cap(waitingCount)}w"
+      attentionCount > 0 -> "${cap(attentionCount)} need"
+      workingCount > 0 && waitingCount > 0 -> "${cap(workingCount)}W ${cap(waitingCount)}w"
+      workingCount > 0 -> "${cap(workingCount)} live"
+      waitingCount > 0 -> "${cap(waitingCount)} wait"
+      else -> "${cap(totalActive)} live"
+    }.take(7)
+
+    return buildMap {
+      put("active", active.toString())
+      put("activity_phase", lead.phase)
+      put("activity_active_count", totalActive.toString())
+      put("activity_attention_count", attentionCount.toString())
+      put("activity_path", lead.path)
+      put("activity_chip", chip)
+      put("activity_line_0", "${lead.status}\t$summaryTitle\t$totalActive sessions")
+      put("activity_detail", detail)
+      put("updated_at", updatedAt)
+    }
+  }
+
   fun parseThreads(raw: String?): List<GroupedActivityThread> {
     if (raw.isNullOrBlank()) return emptyList()
     return try {

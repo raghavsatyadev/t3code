@@ -1130,5 +1130,19 @@ class AgentNotificationsCompletionTest : AgentNotificationsFixture() {
       active = true,
     )
     assertEquals("4 live", runningMulti.chip)
+
+    val summaryData = AgentActivityGrouping.buildSummaryPillData(
+      threads = listOf(
+        GroupedActivityThread("/threads/e/1", "Approve deploy", "OpenEQ", "Input", "waiting_for_input", "Input", null, null),
+        GroupedActivityThread("/threads/e/2", "Build APK", "CashbackPicker", "Working", "running", "Working", null, null),
+        GroupedActivityThread("/threads/e/3", "Watch sync", "CameraButton", "Waiting", "waiting", "Waiting", null, null),
+      ),
+      active = true,
+      updatedAt = "1000",
+    )
+    val summaryPresentation = ActivityPresentation(summaryData, active = true)
+    assertEquals("1! 1W", summaryPresentation.chip)
+    assertEquals("1 needs input · 1 working · 1 waiting", summaryPresentation.summary)
+    assertEquals("Needs input: Approve deploy", summaryData["activity_detail"])
   }
 }

@@ -5506,6 +5506,8 @@
   "a1a79b14515e8dba": "Could not load this video. Check the connection and try again.",
   "df9802dc2391f80d": "Could not open video",
   "1f38fd1449f594cc": "This video couldn't be loaded or played. Check the connection, or touch and hold the video to save or share the original.",
+  "c57bd48fd37a90fa": "Enable Live Notifications",
+  "56e18efa937022ba": "Allow T3 Code to show active session counts in your status bar and Now Bar.",
   "25d449961765212f": "Failed to read notification permissions.",
   "e2609c7786505d7f": "Failed to request notification permissions.",
   "e1e9fa9fcd0adaa3": "Questions & approvals",

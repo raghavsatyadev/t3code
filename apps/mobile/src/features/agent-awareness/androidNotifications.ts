@@ -25,6 +25,7 @@ export interface AndroidAgentActionEvent {
 interface AndroidAgentNotifications {
   configure(deviceId: string, userId: string, scheme: string, ongoingEnabled: boolean): void;
   clear(): void;
+  rearmActivity?(): boolean;
   setThreadOnScreen?(path: string | null): void;
   canPostPromotedNotifications?(): boolean;
   openLiveUpdateSettings?(): boolean;
@@ -67,6 +68,11 @@ export function showAndroidShowcaseAgentActivity(data: Record<string, string>): 
 
 export function clearAndroidAgentNotifications(): void {
   native?.clear?.();
+}
+
+/** Undoes a dismissed live notification if its work is still active. */
+export function rearmAndroidAgentActivity(): boolean {
+  return native?.rearmActivity?.() ?? false;
 }
 
 export function setAndroidThreadOnScreen(path: string | null): void {

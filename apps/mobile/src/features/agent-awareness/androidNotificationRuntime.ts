@@ -17,6 +17,7 @@ import {
   canPostAndroidLiveUpdates,
   consumePendingAndroidAgentActions,
   openAndroidLiveUpdateSettings,
+  rearmAndroidAgentActivity,
   showAndroidShowcaseAgentActivity,
   subscribeAndroidAgentActions,
   supportsAndroidLiveUpdateSettings,
@@ -546,10 +547,10 @@ export function installAndroidNotificationRuntime(
   const appStateSub = AppState.addEventListener("change", (state) => {
     if (state === "active") {
       drainPending();
+      const rearmed = rearmAndroidAgentActivity();
       if (
         lastSummaries.length > 0 &&
-        supportsAndroidLiveUpdateSettings() &&
-        canPostAndroidLiveUpdates()
+        (rearmed || (supportsAndroidLiveUpdateSettings() && canPostAndroidLiveUpdates()))
       ) {
         lastActivitySignature = "";
         mirrorLocalNotification(lastSummaries);
@@ -557,6 +558,7 @@ export function installAndroidNotificationRuntime(
     }
   });
   queueMicrotask(() => {
+    if (AppState.currentState === "active") rearmAndroidAgentActivity();
     drainPending();
     try {
       const initial = appAtomRegistry.get(environmentThreadShells.liveNavigationThreadShellsAtom);

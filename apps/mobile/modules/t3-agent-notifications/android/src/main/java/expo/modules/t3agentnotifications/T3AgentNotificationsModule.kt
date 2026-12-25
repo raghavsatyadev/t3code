@@ -55,6 +55,10 @@ class T3AgentNotificationsModule : Module() {
       appContext.reactContext?.let { AgentNotifications.showcase(it, scheme, data) }
     }
 
+    Function("rearmActivity") {
+      appContext.reactContext?.let { AgentNotifications.rearmActivity(it) } ?: false
+    }
+
     Function("setThreadOnScreen") { path: String? ->
       AgentNotifications.setThreadOnScreen(path)
     }

@@ -111,6 +111,17 @@ object AgentNotifications {
     cancelActivity(context)
   }
 
+  /** Opening the app undoes a dismissal while work is still active; finished cards stay dismissed. */
+  @Synchronized
+  fun rearmActivity(context: Context): Boolean {
+    val prefs = context.getSharedPreferences(STORE, Context.MODE_PRIVATE)
+    if (!prefs.getBoolean("dismissed", false) || !prefs.getBoolean("lastActive", false)) {
+      return false
+    }
+    prefs.edit().putBoolean("dismissed", false).apply()
+    return true
+  }
+
   @Synchronized
   fun expire(context: Context, now: Long = System.currentTimeMillis()) {
     val expiresAt = context.getSharedPreferences(
@@ -403,8 +414,8 @@ object AgentNotifications {
       prefs.edit().putBoolean("dismissed", false).apply()
       return
     }
-    // Dismissing a run includes its finished card. A new run, or toggling
-    // activity off/on, arms it again; terminal replays stay dismissed.
+    // Dismissing a run includes its finished card. A new run, opening the
+    // app mid-run, or toggling activity off/on, arms it again; terminal replays stay dismissed.
     if (active && !wasActive) prefs.edit().putBoolean("dismissed", false).apply()
     if (prefs.getBoolean("dismissed", false) || isCovered(prefs, terminal)) {
       cancelActivity(context)

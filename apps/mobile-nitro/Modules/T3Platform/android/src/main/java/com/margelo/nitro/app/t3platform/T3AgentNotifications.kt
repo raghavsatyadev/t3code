@@ -33,7 +33,8 @@ class T3AgentActivityExpiryReceiver : BroadcastReceiver() {
 /** Handles relay `t3_kind=agent_activity` FCM data pushes natively, matching apps/mobile. */
 object T3AgentNotifications {
   private const val STORE = "t3-agent-notifications"
-  private const val ACTIVITY_CHANNEL = "agent-activity"
+  private const val LEGACY_ACTIVITY_CHANNEL = "agent-activity"
+  private const val ACTIVITY_CHANNEL = "agent-live-progress"
   private const val ALERT_CHANNEL = "agent-alerts"
   private const val QUESTION_CHANNEL = "agent-questions"
   private const val ACTIVITY_TAG = "t3-agent-activity"
@@ -378,7 +379,9 @@ object T3AgentNotifications {
 
   private fun channels(context: Context) {
     if (Build.VERSION.SDK_INT >= 26) {
-      manager(context).createNotificationChannels(
+      val mgr = manager(context)
+      mgr.deleteNotificationChannel(LEGACY_ACTIVITY_CHANNEL)
+      mgr.createNotificationChannels(
         listOf(
           NotificationChannel(
             QUESTION_CHANNEL,
@@ -390,9 +393,11 @@ object T3AgentNotifications {
           NotificationChannel(
             ACTIVITY_CHANNEL,
             "Live progress",
-            NotificationManager.IMPORTANCE_LOW,
+            NotificationManager.IMPORTANCE_DEFAULT,
           ).apply {
             description = "Ongoing live agent progress and step updates"
+            setSound(null, null)
+            enableVibration(false)
           },
           NotificationChannel(
             ALERT_CHANNEL,
@@ -415,7 +420,7 @@ object T3AgentNotifications {
     val highPriority = channel == ALERT_CHANNEL || channel == QUESTION_CHANNEL
     return NotificationCompat.Builder(context, channel)
       .setPriority(
-        if (highPriority) NotificationCompat.PRIORITY_HIGH else NotificationCompat.PRIORITY_LOW,
+        if (highPriority) NotificationCompat.PRIORITY_HIGH else NotificationCompat.PRIORITY_DEFAULT,
       )
       .setDefaults(if (highPriority) Notification.DEFAULT_ALL else 0)
       .setSmallIcon(smallIconRes(context))

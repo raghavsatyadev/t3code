@@ -276,12 +276,14 @@ export function NotificationsScreen() {
   const deviceRegistered = registration.status === "registered";
   const liveActivityTitle = isAndroid
     ? supportsAndroidLiveUpdateSettings
-      ? m(msg("Agent Live Updates"))
-      : m(msg("Ongoing Agent Activity"))
-    : m(msg("Live Activity Updates"));
+      ? m(msg("Live Updates"))
+      : m(msg("Ongoing Activity"))
+    : m(msg("Live Activities"));
   const liveActivityDescription = isAndroid
-    ? m(msg("Show running agents and pending approvals in an ongoing notification"))
-    : m(msg("Show running agents and pending approvals on the Lock Screen and Dynamic Island"));
+    ? supportsAndroidLiveUpdateSettings
+      ? m(msg("Show active sessions in your status bar and Now Bar"))
+      : m(msg("Show active sessions in an ongoing notification"))
+    : m(msg("Show active sessions on the Lock Screen and Dynamic Island"));
   const liveActivityChecked =
     !accountLoaded || !preferencesLoaded
       ? null

@@ -59,10 +59,12 @@ export const requestAgentNotificationPermission: Effect.Effect<
             description: m(msg("Questions and approvals waiting for your response")),
             importance: Notifications.AndroidImportance.HIGH,
           }),
-          Notifications.setNotificationChannelAsync("agent-activity", {
+          Notifications.setNotificationChannelAsync("agent-live-progress", {
             name: m(msg("Live progress")),
             description: m(msg("Ongoing live agent progress and step updates")),
-            importance: Notifications.AndroidImportance.LOW,
+            importance: Notifications.AndroidImportance.DEFAULT,
+            sound: null,
+            enableVibrate: false,
           }),
           Notifications.setNotificationChannelAsync("agent-alerts", {
             name: m(msg("Agent alerts")),

@@ -16,8 +16,8 @@ import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Schema from "effect/Schema";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
-import { useRef, useState, useSyncExternalStore } from "react";
-import { Linking, Platform } from "react-native";
+import { useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { AppState, Linking, Platform } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { AppText as Text } from "../../components/ui/AppText";
@@ -242,6 +242,21 @@ function ConfiguredSettingsNotificationsRouteScreen() {
   const liveActivityWriteInFlight = useRef(false);
   const deviceRegistered = useDeviceRegistered();
   const notificationsReady = useNotificationsReady();
+  const supportsLiveUpdates = supportsAndroidLiveUpdateSettings();
+  const [canPostLiveUpdates, setCanPostLiveUpdates] = useState(() =>
+    supportsLiveUpdates ? canPostAndroidLiveUpdates() : true,
+  );
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- refresh OS promoted-notification permission when returning from Android Settings
+  useEffect(() => {
+    if (!supportsLiveUpdates) return;
+    const refresh = () => setCanPostLiveUpdates(canPostAndroidLiveUpdates());
+    refresh();
+    const sub = AppState.addEventListener("change", (state) => {
+      if (state === "active") refresh();
+    });
+    return () => sub.remove();
+  }, [supportsLiveUpdates]);
   const liveActivitiesPreferenceEnabled = AsyncResult.isSuccess(preferencesResult)
     ? preferencesResult.value.liveActivitiesEnabled !== false
     : true;
@@ -565,6 +580,30 @@ function ConfiguredSettingsNotificationsRouteScreen() {
     liveActivityWriteInFlight.current = false;
   };
 
+  const openLiveUpdatePermissionSettings = () => {
+    void openAndroidLiveUpdateSettings().catch(() => {
+      Dialog.alert(
+        gt`Couldn't open Settings`,
+        gt`Open Android Settings, select ${{ product: "T3 Code" }}, then enable Live Updates in Notifications.`,
+      );
+    });
+  };
+
+  const liveUpdatesEnabled =
+    agentAwarenessPushAvailable &&
+    (liveActivityStatus === "enabled" || liveActivityStatus === "linking") &&
+    deviceRegistered;
+  const needsAndroidLiveUpdatePermission = supportsLiveUpdates && !canPostLiveUpdates;
+  const liveUpdatesSubtitle =
+    agentAwarenessSubtitle ??
+    (Platform.OS === "android"
+      ? supportsLiveUpdates
+        ? needsAndroidLiveUpdatePermission
+          ? gt`Permission is off in Android Settings`
+          : gt`Show active sessions in your status bar and Now Bar`
+        : gt`Show active sessions in an ongoing notification`
+      : gt`Show active sessions on the Lock Screen and Dynamic Island`);
+
   return (
     <SettingsScreen title={gt`Notifications`}>
       <ScrollView
@@ -616,17 +655,13 @@ function ConfiguredSettingsNotificationsRouteScreen() {
             icon="bolt.circle"
             label={
               Platform.OS === "android"
-                ? supportsAndroidLiveUpdateSettings()
-                  ? gt`Agent Live Updates`
-                  : gt`Ongoing Agent Activity`
-                : gt`Live Activity Updates`
+                ? supportsLiveUpdates
+                  ? gt`Live Updates`
+                  : gt`Ongoing Activity`
+                : gt`Live Activities`
             }
-            subtitle={agentAwarenessSubtitle}
-            value={
-              agentAwarenessPushAvailable &&
-              (liveActivityStatus === "enabled" || liveActivityStatus === "linking") &&
-              deviceRegistered
-            }
+            subtitle={liveUpdatesSubtitle}
+            value={liveUpdatesEnabled}
             onValueChange={(enabled) => void handleLiveActivitiesChange(enabled)}
           />
           {/* The switch reads off until this device registers, so it cannot turn a saved preference off. */}
@@ -639,19 +674,12 @@ function ConfiguredSettingsNotificationsRouteScreen() {
               onPress={() => void handleLiveActivitiesChange(false)}
             />
           ) : null}
-          {supportsAndroidLiveUpdateSettings() ? (
+          {needsAndroidLiveUpdatePermission ? (
             <SettingsRow
-              icon="bolt.circle"
-              label={gt`Live Update Settings`}
-              value={canPostAndroidLiveUpdates() ? gt`Enabled` : gt`Off`}
-              onPress={() => {
-                void openAndroidLiveUpdateSettings().catch(() => {
-                  Dialog.alert(
-                    gt`Couldn't open Settings`,
-                    gt`Open Android Settings, select ${{ product: "T3 Code" }}, then enable Live Updates in Notifications.`,
-                  );
-                });
-              }}
+              icon="gearshape"
+              label={gt`Allow in Android Settings`}
+              value={gt`Off`}
+              onPress={openLiveUpdatePermissionSettings}
             />
           ) : null}
         </SettingsSection>

@@ -33,7 +33,8 @@ class T3AgentActivityExpiryReceiver : BroadcastReceiver() {
 /** Handles relay `t3_kind=agent_activity` FCM data pushes natively, matching apps/mobile. */
 object T3AgentNotifications {
   private const val STORE = "t3-agent-notifications"
-  private const val ACTIVITY_CHANNEL = "agent-activity"
+  private const val LEGACY_ACTIVITY_CHANNEL = "agent-activity"
+  private const val ACTIVITY_CHANNEL = "agent-live-progress"
   private const val ALERT_CHANNEL = "agent-alerts"
   private const val ACTIVITY_TAG = "t3-agent-activity"
   private const val ALERT_TAG = "t3-agent-alert"
@@ -365,14 +366,20 @@ object T3AgentNotifications {
 
   private fun channels(context: Context) {
     if (Build.VERSION.SDK_INT >= 26) {
-      manager(context).createNotificationChannels(
+      val mgr = manager(context)
+      mgr.deleteNotificationChannel(LEGACY_ACTIVITY_CHANNEL)
+      mgr.createNotificationChannels(
         listOf(
           NotificationChannel(ALERT_CHANNEL, "Agent alerts", NotificationManager.IMPORTANCE_HIGH),
           NotificationChannel(
             ACTIVITY_CHANNEL,
-            "Ongoing agent activity",
-            NotificationManager.IMPORTANCE_LOW,
-          ),
+            "Live progress",
+            NotificationManager.IMPORTANCE_DEFAULT,
+          ).apply {
+            description = "Ongoing live agent progress and step updates"
+            setSound(null, null)
+            enableVibration(false)
+          },
         ),
       )
     }
@@ -386,7 +393,7 @@ object T3AgentNotifications {
   private fun base(context: Context, channel: String): NotificationCompat.Builder =
     NotificationCompat.Builder(context, channel)
       .setPriority(
-        if (channel == ALERT_CHANNEL) NotificationCompat.PRIORITY_HIGH else NotificationCompat.PRIORITY_LOW,
+        if (channel == ALERT_CHANNEL) NotificationCompat.PRIORITY_HIGH else NotificationCompat.PRIORITY_DEFAULT,
       )
       .setDefaults(if (channel == ALERT_CHANNEL) Notification.DEFAULT_ALL else 0)
       .setSmallIcon(smallIconRes(context))

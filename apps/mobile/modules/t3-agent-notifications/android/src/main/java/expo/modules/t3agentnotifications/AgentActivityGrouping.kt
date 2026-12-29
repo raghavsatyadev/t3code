@@ -188,15 +188,19 @@ internal object AgentActivityGrouping {
       manager.notify(tag, 0, builder.build())
     }
 
+    if (secondary.size <= 1) {
+      manager.cancel(SUMMARY_TAG, 0)
+      return
+    }
     val inbox = NotificationCompat.InboxStyle()
-    threads.forEach { thread ->
+    secondary.forEach { thread ->
       inbox.addLine("${thread.status} · ${thread.title}")
     }
     val summary = NotificationCompat.Builder(context, channelId)
       .setSmallIcon(R.drawable.agent_activity_mark)
       .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
-      .setContentTitle("${threads.size} active threads")
-      .setContentText(threads.joinToString(", ") { it.title }.take(140))
+      .setContentTitle("${secondary.size} other active threads")
+      .setContentText(secondary.joinToString(", ") { it.title }.take(140))
       .setStyle(inbox)
       .setOngoing(ongoing)
       .setAutoCancel(false)
@@ -204,7 +208,7 @@ internal object AgentActivityGrouping {
       .setGroup(ACTIVITY_GROUP)
       .setGroupSummary(true)
       .setTimeoutAfter(remainingMs)
-      .setContentIntent(openIntentForPath(threads.first().path, SUMMARY_TAG.hashCode()))
+      .setContentIntent(openIntentForPath(secondary.first().path, SUMMARY_TAG.hashCode()))
       .build()
     manager.notify(SUMMARY_TAG, 0, summary)
   }

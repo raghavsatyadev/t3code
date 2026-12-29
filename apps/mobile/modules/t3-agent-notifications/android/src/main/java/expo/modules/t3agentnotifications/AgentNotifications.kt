@@ -45,7 +45,8 @@ class AgentActivityExpiryReceiver : BroadcastReceiver() {
 /** Handles data pushes natively so delivery does not depend on a running JS bridge. */
 object AgentNotifications {
   private const val STORE = "t3-agent-notifications"
-  private const val ACTIVITY_CHANNEL = "agent-activity"
+  private const val LEGACY_ACTIVITY_CHANNEL = "agent-activity"
+  private const val ACTIVITY_CHANNEL = "agent-live-progress"
   private const val ALERT_CHANNEL = "agent-alerts"
   internal const val ACTIVITY_TAG = "t3-agent-activity"
   private const val ALERT_TAG = "t3-agent-alert"
@@ -355,13 +356,15 @@ object AgentNotifications {
     } else {
       data
     }
+    // Keep the promoted Live Update card ungrouped so Android 16 / One UI
+    // does not collapse its status bar chip under a non-promoted group summary.
     val notification = buildActivityNotification(
       context,
       scheme,
       primaryData,
       active,
       RUNNING_LIFETIME_MS,
-      groupKey = if (groupedThreads.size > 1) AgentActivityGrouping.ACTIVITY_GROUP else null,
+      groupKey = null,
       inlineInteractive = inlineInteractive,
     )
     if (active && AgentLiveKeepAliveService.startOrUpdate(context, notification)) {
@@ -546,14 +549,22 @@ object AgentNotifications {
 
   private fun channels(context: Context) {
     if (Build.VERSION.SDK_INT >= 26) {
-      manager(context).createNotificationChannels(
+      val mgr = manager(context)
+      mgr.deleteNotificationChannel(LEGACY_ACTIVITY_CHANNEL)
+      mgr.createNotificationChannels(
         listOf(
           NotificationChannel(ALERT_CHANNEL, "Agent alerts", NotificationManager.IMPORTANCE_HIGH),
+          // Android 16 Live Updates require at least IMPORTANCE_DEFAULT to promote
+          // to status bar chips; silence sound/vibration on the channel instead.
           NotificationChannel(
             ACTIVITY_CHANNEL,
-            "Ongoing agent activity",
-            NotificationManager.IMPORTANCE_LOW
-          ),
+            "Live progress",
+            NotificationManager.IMPORTANCE_DEFAULT
+          ).apply {
+            description = "Ongoing live agent progress and step updates"
+            setSound(null, null)
+            enableVibration(false)
+          },
         )
       )
     }
@@ -567,7 +578,7 @@ object AgentNotifications {
         ) {
           NotificationCompat.PRIORITY_HIGH
         } else {
-          NotificationCompat.PRIORITY_LOW
+          NotificationCompat.PRIORITY_DEFAULT
         }
       )
       .setDefaults(if (channel == ALERT_CHANNEL) Notification.DEFAULT_ALL else 0)

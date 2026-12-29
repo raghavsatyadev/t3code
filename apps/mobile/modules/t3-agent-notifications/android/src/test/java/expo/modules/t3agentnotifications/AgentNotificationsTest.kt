@@ -596,7 +596,7 @@ class AgentNotificationsTest : AgentNotificationsFixture() {
     if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) {
       assertEquals(Notification.PRIORITY_HIGH, alert.priority)
       assertTrue(alert.defaults and Notification.DEFAULT_SOUND != 0)
-      assertEquals(Notification.PRIORITY_LOW, card.priority)
+      assertEquals(Notification.PRIORITY_DEFAULT, card.priority)
       assertEquals(0, card.defaults)
     } else {
       assertEquals(
@@ -604,7 +604,7 @@ class AgentNotificationsTest : AgentNotificationsFixture() {
         manager.getNotificationChannel(alert.channelId).importance
       )
       assertEquals(
-        NotificationManager.IMPORTANCE_LOW,
+        NotificationManager.IMPORTANCE_DEFAULT,
         manager.getNotificationChannel(card.channelId).importance
       )
     }
@@ -737,7 +737,7 @@ class AgentNotificationChannelsTest {
     val completedCard = manager.activeNotifications.single()
     assertEquals(initialCard.id, completedCard.id)
     assertEquals(initialCard.tag, completedCard.tag)
-    assertEquals("agent-activity", completedCard.notification.channelId)
+    assertEquals("agent-live-progress", completedCard.notification.channelId)
     assertEquals(
       "Test thread",
       completedCard.notification.extras.getString(Notification.EXTRA_TITLE)
@@ -1031,12 +1031,9 @@ class AgentNotificationsCompletionTest : AgentNotificationsFixture() {
     )
     val secondary = manager.activeNotifications
       .first { it.tag == "t3-agent-activity-thread:/threads/env-1/t2" }.notification
-    val summary = manager.activeNotifications
-      .first { it.tag == "t3-agent-activity-summary" }.notification
     assertEquals("Android Auto Support", secondary.extras.getCharSequence(Notification.EXTRA_TITLE).toString())
     assertEquals(AgentActivityGrouping.ACTIVITY_GROUP, secondary.group)
-    assertEquals(AgentActivityGrouping.ACTIVITY_GROUP, summary.group)
-    assertTrue(summary.flags and Notification.FLAG_GROUP_SUMMARY != 0)
+    assertTrue(manager.activeNotifications.none { it.tag == "t3-agent-activity-summary" })
 
     // Dropping back to 1 thread cancels secondary and summary cleanly.
     AgentNotifications.showcase(
@@ -1075,9 +1072,9 @@ class AgentNotificationsCompletionTest : AgentNotificationsFixture() {
     val fgAlert = manager.activeNotifications
       .single { it.tag == "t3-agent-alert-thread:[\"env-1\",\"t1\"]" }.notification
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-      assertEquals("agent-activity", fgAlert.channelId)
+      assertEquals("agent-live-progress", fgAlert.channelId)
     } else {
-      assertEquals(Notification.PRIORITY_LOW, fgAlert.priority)
+      assertEquals(Notification.PRIORITY_DEFAULT, fgAlert.priority)
       assertEquals(0, fgAlert.defaults)
     }
     assertTrue(fgAlert.flags and Notification.FLAG_ONLY_ALERT_ONCE != 0)

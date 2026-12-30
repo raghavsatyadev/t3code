@@ -44,7 +44,6 @@ import type { ComposerTextPaste } from "../../native/T3ComposerEditor.types";
 import { type EnvironmentConnectionPhase } from "@t3tools/client-runtime/connection";
 import type { ThreadStructureVisibleTurnItem } from "@t3tools/client-runtime/state/models";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
-import type { HandoffEndpoints } from "@t3tools/client-runtime/handoff";
 import { cutOffRun } from "@t3tools/client-runtime/state/thread-history-merge";
 import { hasPendingMergeBack } from "@t3tools/client-runtime/state/thread-workflows";
 import { queuedRunEditBlockedReason } from "@t3tools/client-runtime/queued-run-edit";
@@ -74,6 +73,7 @@ import type {
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import {
   isProviderNativeSubagentThread,
+  type OrchestrationV2PromptSuggestion,
   type OrchestrationV2ProviderSession,
 } from "@t3tools/contracts/orchestrationV2";
 import type { UsageLimitsReport } from "@t3tools/contracts/providerUsageLimits";
@@ -306,7 +306,6 @@ export interface ThreadDetailScreenProps {
   readonly onDismissFeedback: (id: MessageId) => void;
   readonly selectedThreadFeed?: ReadonlyArray<ThreadFeedEntry>;
   readonly pendingCreationMessage?: QueuedThreadMessage | null;
-  readonly pendingHandoff?: HandoffEndpoints | null;
   readonly activityRun: ThreadFeedLatestRun | null;
   readonly activeWorkStartedAt: string | null;
   readonly runlessWorkActive?: boolean;
@@ -346,7 +345,7 @@ export interface ThreadDetailScreenProps {
   readonly threadCwd: string | null;
   readonly selectedThreadQueueCount: number;
   /** The provider's predicted next prompt, offered while the composer is empty. */
-  readonly promptSuggestion?: string | null;
+  readonly promptSuggestion?: OrchestrationV2PromptSuggestion;
   readonly queuedMessages: ReadonlyArray<QueuedThreadMessage>;
   readonly dispatchingMessageId: MessageId | null;
   readonly serverConfig: T3ServerConfig | null;
@@ -1848,7 +1847,6 @@ function ThreadDetailBody(
           });
         }
       : undefined,
-    pendingHandoff: props.pendingHandoff,
     statusLines,
     footer: props.missingWorkspace ? (
       <MissingWorkspaceCard thread={props.selectedThread} workspace={props.missingWorkspace} />
@@ -2089,7 +2087,8 @@ function ThreadDetailBody(
                       <Animated.View
                         className="shrink-0"
                         entering={FadeInDown.duration(180)}
-                        exiting={FadeOut.duration(120)}
+                        // Android Fabric can crash in SurfaceMountingManager.removeViewAt when exiting runs inside KeyboardStickyView during IME hide.
+                        exiting={Platform.OS === "ios" ? FadeOut.duration(120) : undefined}
                       >
                         <ComposerQueuedEditBanner
                           saving={props.isSavingQueuedEdit}
@@ -2164,7 +2163,7 @@ function ThreadDetailBody(
                       <Animated.View
                         className="shrink-0"
                         entering={FadeInDown.duration(180)}
-                        exiting={FadeOut.duration(120)}
+                        exiting={Platform.OS === "ios" ? FadeOut.duration(120) : undefined}
                       >
                         <ComposerErrorNotice
                           message={composerError}
@@ -2178,7 +2177,7 @@ function ThreadDetailBody(
                         style={{ paddingBottom: USAGE_LIMITS_PANEL_GAP }}
                         onLayout={handleUsageLimitsLayout}
                         entering={FadeInDown.duration(220)}
-                        exiting={FadeOut.duration(140)}
+                        exiting={Platform.OS === "ios" ? FadeOut.duration(140) : undefined}
                       >
                         <ComposerUsageLimits
                           report={usageLimitsReport}
@@ -2193,7 +2192,7 @@ function ThreadDetailBody(
                         className="shrink-0 px-4"
                         style={{ paddingBottom: composerBottomInset }}
                         entering={FadeInDown.duration(220)}
-                        exiting={FadeOut.duration(140)}
+                        exiting={Platform.OS === "ios" ? FadeOut.duration(140) : undefined}
                       >
                         <ThreadCreationFailedCard
                           reason={props.creationState.reason}
@@ -2219,7 +2218,7 @@ function ThreadDetailBody(
                             : undefined
                         }
                         entering={FadeInDown.duration(220)}
-                        exiting={FadeOut.duration(140)}
+                        exiting={Platform.OS === "ios" ? FadeOut.duration(140) : undefined}
                       >
                         {props.activePendingApproval ? (
                           <Animated.ScrollView

@@ -2,7 +2,13 @@ import type { SubagentPillSegment } from "@t3tools/client-runtime/state/thread-s
 import { GlassContainer, GlassView } from "expo-glass-effect";
 import { useGT, plural, part } from "gt-react-native";
 import { Fragment, type ReactNode, useEffect, useRef, useState } from "react";
-import { type LayoutChangeEvent, Pressable, useWindowDimensions, View } from "react-native";
+import {
+  type LayoutChangeEvent,
+  Platform,
+  Pressable,
+  useWindowDimensions,
+  View,
+} from "react-native";
 import Animated, {
   Easing,
   FadeIn,
@@ -317,8 +323,17 @@ export function FloatingWorkingControl(props: {
       className="absolute left-0 right-0 z-20 items-center"
       style={[{ top: -CONTROL_OVERLAY_OFFSET }, liftStyle]}
       onLayout={(event) => setOverlayWidth(event.nativeEvent.layout.width)}
-      entering={useGlass || extensionOnly || reducedMotion ? undefined : CONTROL_ENTERING}
-      exiting={useGlass || extensionOnly || reducedMotion ? undefined : CONTROL_EXITING}
+      // Android Fabric can crash in SurfaceMountingManager.removeViewAt when nested layout animations run inside KeyboardStickyView during IME hide.
+      entering={
+        Platform.OS === "android" || useGlass || extensionOnly || reducedMotion
+          ? undefined
+          : CONTROL_ENTERING
+      }
+      exiting={
+        Platform.OS === "android" || useGlass || extensionOnly || reducedMotion
+          ? undefined
+          : CONTROL_EXITING
+      }
     >
       {hasCapsule && useGlass ? (
         <UniwindGlassContainer
@@ -560,8 +575,16 @@ function StatusLabelRow(props: {
   return (
     <Animated.View
       className="absolute max-w-full"
-      entering={props.animated === false || reducedMotion ? undefined : LABEL_ENTERING}
-      exiting={props.animated === false || reducedMotion ? undefined : LABEL_EXITING}
+      entering={
+        Platform.OS === "android" || props.animated === false || reducedMotion
+          ? undefined
+          : LABEL_ENTERING
+      }
+      exiting={
+        Platform.OS === "android" || props.animated === false || reducedMotion
+          ? undefined
+          : LABEL_EXITING
+      }
       onLayout={props.onLayout}
     >
       {props.onPress ? (

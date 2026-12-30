@@ -909,7 +909,8 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
         <Animated.View
           className="px-[14px] pb-2.5 pt-2"
           entering={COMPOSER_ATTACHMENT_ENTERING}
-          exiting={FadeOut.duration(120)}
+          // Android Fabric can crash in SurfaceMountingManager.removeViewAt when exiting runs during IME hide.
+          exiting={Platform.OS === "ios" ? FadeOut.duration(120) : undefined}
         >
           <ComposerQueuedEditAttachments
             environmentId={props.environmentId}
@@ -923,7 +924,7 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
         <Animated.View
           className="px-[14px] pb-2.5 pt-2"
           entering={COMPOSER_ATTACHMENT_ENTERING}
-          exiting={FadeOut.duration(120)}
+          exiting={Platform.OS === "ios" ? FadeOut.duration(120) : undefined}
         >
           <ComposerAttachmentStrip
             environmentId={props.environmentId}
@@ -1368,8 +1369,15 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
                   compactEditor.isExpanded ? { flex: 1, justifyContent: "flex-end" } : undefined
                 }
               >
+                {/* Android skips toolbarControlsEntering; remounting tears down Compose/SVG controls mid-IME hide. */}
                 <Animated.View
-                  key={compactEditor.isExpanded ? "expanded" : "compact"}
+                  key={
+                    Platform.OS === "ios"
+                      ? compactEditor.isExpanded
+                        ? "expanded"
+                        : "compact"
+                      : undefined
+                  }
                   className="min-w-0 shrink flex-row items-center"
                   entering={compactEditor.toolbarControlsEntering}
                 >

@@ -2087,7 +2087,8 @@ function ThreadDetailBody(
                       <Animated.View
                         className="shrink-0"
                         entering={FadeInDown.duration(180)}
-                        exiting={FadeOut.duration(120)}
+                        // Android Fabric can crash in SurfaceMountingManager.removeViewAt when exiting runs inside KeyboardStickyView during IME hide.
+                        exiting={Platform.OS === "ios" ? FadeOut.duration(120) : undefined}
                       >
                         <ComposerQueuedEditBanner
                           saving={props.isSavingQueuedEdit}
@@ -2162,7 +2163,7 @@ function ThreadDetailBody(
                       <Animated.View
                         className="shrink-0"
                         entering={FadeInDown.duration(180)}
-                        exiting={FadeOut.duration(120)}
+                        exiting={Platform.OS === "ios" ? FadeOut.duration(120) : undefined}
                       >
                         <ComposerErrorNotice
                           message={composerError}
@@ -2176,7 +2177,7 @@ function ThreadDetailBody(
                         style={{ paddingBottom: USAGE_LIMITS_PANEL_GAP }}
                         onLayout={handleUsageLimitsLayout}
                         entering={FadeInDown.duration(220)}
-                        exiting={FadeOut.duration(140)}
+                        exiting={Platform.OS === "ios" ? FadeOut.duration(140) : undefined}
                       >
                         <ComposerUsageLimits
                           report={usageLimitsReport}
@@ -2191,7 +2192,7 @@ function ThreadDetailBody(
                         className="shrink-0 px-4"
                         style={{ paddingBottom: composerBottomInset }}
                         entering={FadeInDown.duration(220)}
-                        exiting={FadeOut.duration(140)}
+                        exiting={Platform.OS === "ios" ? FadeOut.duration(140) : undefined}
                       >
                         <ThreadCreationFailedCard
                           reason={props.creationState.reason}
@@ -2217,7 +2218,7 @@ function ThreadDetailBody(
                             : undefined
                         }
                         entering={FadeInDown.duration(220)}
-                        exiting={FadeOut.duration(140)}
+                        exiting={Platform.OS === "ios" ? FadeOut.duration(140) : undefined}
                       >
                         {props.activePendingApproval ? (
                           <Animated.ScrollView
